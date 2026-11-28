@@ -4,6 +4,9 @@
 //   POST /call/<operation>    → the tool's JSON reply; 404 for an unknown one
 //   *    /mcp                 → MCP over Streamable HTTP (list_operations,
 //                               set_target, send_message – crate bench-tools)
+//   POST /an/<name>/call/<op> → the operation on another bench that reported in over /verbund
+//   GET  /verbund             → WebSocket: another bench reports in (no token – its own
+//                               pairing, see verbund.rs); with verbundNetz also on 0.0.0.0:<port+1>
 //
 // /call and /mcp need `Authorization: Bearer <token>`; the token lives in the
 // data folder (api-token) and is created on first start. That matters even
@@ -45,6 +48,8 @@ pub struct Api {
     ui: UiSink,
     event_log: Arc<EventLog>,
     token: String,
+    /// other benches that reported in (verbund.rs)
+    pub verbund: Arc<crate::verbund::Zentrale>,
 }
 
 impl Api {
@@ -55,8 +60,9 @@ impl Api {
         ui: UiSink,
         event_log: Arc<EventLog>,
         token: String,
+        verbund: Arc<crate::verbund::Zentrale>,
     ) -> Arc<Self> {
-        let ctx = build_ctx(snapshot, &settings, &memory);
+        let ctx = build_ctx(snapshot, &settings, &memory, &verbund);
         Arc::new(Self {
             ctx: RwLock::new(ctx),
             instance: RwLock::new(snapshot.instance_name.clone()),
@@ -65,12 +71,13 @@ impl Api {
             ui,
             event_log,
             token,
+            verbund,
         })
     }
 
     /// Apply saved settings (allowed roots, instance name).
     pub async fn reload(&self, s: &BenchSettings) {
-        *self.ctx.write().await = build_ctx(s, &self.settings, &self.memory);
+        *self.ctx.write().await = build_ctx(s, &self.settings, &self.memory, &self.verbund);
         *self.instance.write().await = s.instance_name.clone();
     }
 
@@ -85,12 +92,14 @@ fn build_ctx(
     s: &BenchSettings,
     settings: &Arc<RwLock<BenchSettings>>,
     memory: &Result<Arc<oosmem::Memory>, String>,
+    verbund: &Arc<crate::verbund::Zentrale>,
 ) -> Arc<Ctx> {
     let root_paths: Vec<String> = s.roots.iter().map(|r| r.path.clone()).collect();
     Arc::new(Ctx {
         roots: Arc::new(roots::build_root_registry(&root_paths)),
         settings: settings.clone(),
         memory: memory.clone(),
+        verbund: verbund.clone(),
     })
 }
 
@@ -122,7 +131,7 @@ pub fn load_or_create_token(path: &Path) -> std::io::Result<String> {
 
 /// Bind and serve for the app's lifetime. Port and network mode are read once;
 /// changing them needs a restart.
-pub async fn serve(api: Arc<Api>, port: u16, network: bool) {
+pub async fn serve(api: Arc<Api>, port: u16, network: bool, verbund_netz: bool) {
     let bind = if network { "0.0.0.0" } else { "127.0.0.1" };
     let shown = format!("http://{}:{port}", if network { "0.0.0.0" } else { "127.0.0.1" });
     let status = |up: bool, note: String| {
@@ -147,9 +156,27 @@ pub async fn serve(api: Arc<Api>, port: u16, network: bool) {
 
     let protected = Router::new()
         .route("/call/{subject}", post(call))
+        .route("/an/{name}/call/{subject}", post(an))
         .nest_service("/mcp", mcp)
         .layer(middleware::from_fn_with_state(api.clone(), auth));
-    let app = Router::new().route("/health", get(health)).merge(protected).with_state(api.clone());
+    // the reporting-in benches authenticate with their pairing, not with the token
+    let verbund = || Router::new().route(crate::verbund::PFAD, get(crate::verbund::leitung)).with_state(api.verbund.clone());
+    let app = Router::new().route("/health", get(health)).merge(protected).with_state(api.clone()).merge(verbund());
+
+    // other machines in the network may report in without opening /call and /mcp to the network
+    if verbund_netz && !network {
+        let extra = port.wrapping_add(1);
+        let app = verbund();
+        tokio::spawn(async move {
+            match tokio::net::TcpListener::bind(("0.0.0.0", extra)).await {
+                Ok(l) => {
+                    eprintln!("[bench] andere Rechner melden sich auf 0.0.0.0:{extra}{}", crate::verbund::PFAD);
+                    let _ = axum::serve(l, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
+                }
+                Err(e) => eprintln!("[bench] 0.0.0.0:{extra} für andere Rechner: {e}"),
+            }
+        });
+    }
 
     let listener = match tokio::net::TcpListener::bind((bind, port)).await {
         Ok(l) => l,
@@ -161,7 +188,7 @@ pub async fn serve(api: Arc<Api>, port: u16, network: bool) {
     };
     eprintln!("[bench] Schnittstelle auf {shown} (/mcp, /call, /health)");
     status(true, format!("{shown}/mcp"));
-    if let Err(e) = axum::serve(listener, app).await {
+    if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
         eprintln!("[bench] Schnittstelle beendet: {e}");
         status(false, format!("{shown} – beendet: {e}"));
     }
@@ -183,6 +210,17 @@ async fn call(State(api): State<Arc<Api>>, UrlPath(subject): UrlPath<String>, bo
     match api.call(&subject, args).await {
         Reply::Done { text } => (json_type, text).into_response(),
         Reply::Unknown(text) => (StatusCode::NOT_FOUND, json_type, text).into_response(),
+    }
+}
+
+/// POST /an/<name>/call/<operation>: run the operation on a bench that reported in
+async fn an(State(api): State<Arc<Api>>, UrlPath((name, subject)): UrlPath<(String, String)>, body: Bytes) -> Response {
+    let args: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+    let json_type = [(header::CONTENT_TYPE, "application/json")];
+    let frist = bench_tools::reply_timeout(&subject, &args);
+    match api.verbund.ruf(&name, &subject, args, frist).await {
+        Ok(text) => (json_type, text).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, json_type, json!({ "error": e }).to_string()).into_response(),
     }
 }
 
@@ -208,16 +246,19 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 struct LocalForward(Arc<Api>);
 
 impl LocalForward {
-    async fn check_target(api: &Api, target: Option<String>) -> Result<(), String> {
-        let Some(target) = target.filter(|t| !t.is_empty()) else { return Ok(()) };
+    /// None = this bench; Some(name) = a bench that reported in over /verbund
+    async fn remote(api: &Api, target: Option<String>) -> Result<Option<String>, String> {
+        let Some(target) = target.filter(|t| !t.is_empty()) else { return Ok(None) };
         let me = api.instance.read().await.clone();
         if target == me {
-            Ok(())
-        } else {
-            Err(format!(
-                "this endpoint is the bench \"{me}\"; reach \"{target}\" through bench-mcp (~/.config/bench-mcp/targets.json) or its own /mcp"
-            ))
+            return Ok(None);
         }
+        if api.verbund.liste().iter().any(|i| i.verbunden && i.name == target) {
+            return Ok(Some(target));
+        }
+        Err(format!(
+            "this endpoint is the bench \"{me}\"; \"{target}\" has not reported in here (bench.instanzen.liste) – other targets through bench-mcp (~/.config/bench-mcp/targets.json)"
+        ))
     }
 }
 
@@ -225,7 +266,10 @@ impl Forward for LocalForward {
     fn send(&self, target: Option<String>, subject: String, payload: Value) -> BoxFuture<Result<String, String>> {
         let api = self.0.clone();
         Box::pin(async move {
-            Self::check_target(&api, target).await?;
+            if let Some(name) = Self::remote(&api, target).await? {
+                let frist = bench_tools::reply_timeout(&subject, &payload);
+                return api.verbund.ruf(&name, &subject, payload, frist).await;
+            }
             Ok(match api.call(&subject, payload).await {
                 Reply::Done { text } | Reply::Unknown(text) => text,
             })
@@ -235,8 +279,10 @@ impl Forward for LocalForward {
     fn set_target(&self, target: String) -> BoxFuture<Result<String, String>> {
         let api = self.0.clone();
         Box::pin(async move {
-            Self::check_target(&api, Some(target)).await?;
-            Ok("This endpoint serves only this bench.".to_string())
+            Ok(match Self::remote(&api, Some(target.clone())).await? {
+                Some(_) => format!("Pass target \"{target}\" with each send_message: this endpoint keeps no session."),
+                None => "This endpoint serves this bench.".to_string(),
+            })
         })
     }
 }

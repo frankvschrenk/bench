@@ -35,22 +35,47 @@ pub enum UiEvent {
 }
 
 /// Sending half of the window channel. Cheap to clone into every task.
+/// Without a window (`--ohne-oberflaeche`) status changes and failed tool calls go to stderr.
 #[derive(Clone)]
 pub struct UiSink {
-    tx: std_mpsc::Sender<UiEvent>,
-    ctx: egui::Context,
+    fenster: Option<(std_mpsc::Sender<UiEvent>, egui::Context)>,
+    /// ohne Fenster: zuletzt ausgegebener Status je Name (nur Änderungen ausgeben)
+    zuletzt: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
 }
 
 impl UiSink {
     pub fn new(ctx: egui::Context) -> (Self, std_mpsc::Receiver<UiEvent>) {
         let (tx, rx) = std_mpsc::channel();
-        (Self { tx, ctx }, rx)
+        (Self { fenster: Some((tx, ctx)), zuletzt: Default::default() }, rx)
+    }
+
+    /// Ohne Fenster: Protokoll auf stderr
+    pub fn protokoll() -> Self {
+        Self { fenster: None, zuletzt: Default::default() }
     }
 
     fn send(&self, event: UiEvent) {
-        // A closed channel means the window is gone; nothing left to show.
-        if self.tx.send(event).is_ok() {
-            self.ctx.request_repaint();
+        match &self.fenster {
+            Some((tx, ctx)) => {
+                // A closed channel means the window is gone; nothing left to show.
+                if tx.send(event).is_ok() {
+                    ctx.request_repaint();
+                }
+            }
+            None => match event {
+                UiEvent::Status(st) => {
+                    let zeile = format!("{} {}", if st.connected { "ok" } else { "--" }, st.url);
+                    let mut z = self.zuletzt.lock().unwrap();
+                    if z.get(&st.name) != Some(&zeile) {
+                        eprintln!("[bench] {}: {zeile}", st.name);
+                        z.insert(st.name, zeile);
+                    }
+                }
+                UiEvent::Tool(t) if t.status != "ok" => {
+                    eprintln!("[bench] {} fehlgeschlagen ({} ms): {}", t.tool, t.duration_ms, t.error.unwrap_or_default());
+                }
+                _ => {}
+            },
         }
     }
 

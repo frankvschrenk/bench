@@ -1,7 +1,9 @@
 # Denkpapier: Der Testrechner meldet sich beim Mac (statt umgekehrt)
 
-Stand 21.11.2026 · Anlass: Einrichtung des Windows-Testrechners (ThinkPad X1) · noch nicht gebaut,
-nur auf Auftrag.
+Stand 21.11.2026 · Anlass: Einrichtung des Windows-Testrechners (ThinkPad X1) · **gebaut 28.11.2026**
+(Frank: „Ja lass uns das machen“) – `src/verbund.rs`, Start ohne Oberfläche, Beschreibung im README
+(„Andere Rechner melden sich“). Abweichungen vom Entwurf: WebSocket; zusätzlich Einmalcode für Server
+ohne Bildschirm; im Heimnetz öffnet der Mac nur `/verbund` auf Port 4321.
 
 ## Beobachtung (Frank)
 

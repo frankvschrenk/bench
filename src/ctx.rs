@@ -18,6 +18,8 @@ pub struct Ctx {
     pub settings: Arc<RwLock<BenchSettings>>,
     /// The memory store, or why it could not be opened.
     pub memory: Result<Arc<oosmem::Memory>, String>,
+    /// other benches that reported in (bench.instanzen.*)
+    pub verbund: Arc<crate::verbund::Zentrale>,
 }
 
 impl Ctx {

@@ -1,6 +1,6 @@
 [package]
 name = "bench-mcp"
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 authors.workspace = true
 # bench-mcp is a generic MCP bridge with no domain logic: Apache-2.0, separate

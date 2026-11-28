@@ -3,7 +3,7 @@ name = "bench"
 version = "0.9.0"
 edition = "2021"
 authors = ["Frank von Schrenk"]
-description = "bench — NATS request-reply responder desktop app (egui + carbon-egui)"
+description = "bench — tool interface for Claude (MCP over HTTP), desktop app (egui + carbon-egui) or without a window"
 publish = false
 
 [dependencies]
@@ -52,13 +52,15 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 
 # Dev-IdP (ehemals services/oosiam): OAuth2/PKCE-HTTP-Server, RS256-Signatur,
 # argon2id-Passwörter.
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 rsa = "0.9"
 sha2 = { version = "0.10", features = ["oid"] }
 rand = "0.8"
 argon2 = "0.5"
 data-encoding = "2"
 anyhow = "1"
+tokio-tungstenite = { version = "0.30.0", features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 
 # Workspace: die Bench (dieses Paket), oosmem (Gedächtnis, als Bibliothek in
 # der Bench), bench-tools (die MCP-Werkzeuge, von Bench und Brücke geteilt) und

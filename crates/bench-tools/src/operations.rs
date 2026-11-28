@@ -44,6 +44,12 @@ impl Serialize for Operation {
     }
 }
 
+/// Input fields of an operation (None = unknown operation). The bench rejects other fields, so a
+/// misspelt one (`key` for `keys`) is an error instead of being ignored silently.
+pub fn input_fields(subject: &str) -> Option<Vec<&'static str>> {
+    OPERATIONS.iter().find(|o| o.subject == subject).map(|o| o.input.0.iter().map(|(n, _)| *n).collect())
+}
+
 /// Render the manifest as the pretty-printed JSON array the tool returns
 /// (2-space indent, matching JSON.stringify(OPERATIONS, null, 2)).
 pub fn manifest_json() -> String {
@@ -120,5 +126,10 @@ static OPERATIONS: &[Operation] = &[
     Operation { subject: "bench.task.resume", description: "Resume the most recent active task (optional semantic query).", input: InputSchema(&[("query", "string (optional)")]), output: "{ found, task? }" },
     Operation { subject: "bench.task.show", description: "Show a task with all notes and links.", input: InputSchema(&[("task_id", "number")]), output: "{ task with notes[] and edges[] }" },
     Operation { subject: "bench.task.reembed", description: "Embed task notes that were stored without a vector (embedding model was missing), up to 500 per call.", input: InputSchema(&[]), output: "{ embedded, failed, still_missing, model }" },
+    // -- instanzen (andere Benches, die sich hier melden) ------------
+    Operation { subject: "bench.instanzen.liste", description: "Other benches that reported in to this one (usually the Mac): connected, paired but disconnected, or waiting for pairing (confirmed in the window). Reach a connected one with send_message target=<name>.", input: InputSchema(&[]), output: "{ instanzen: [{ name, id, gekoppelt, verbunden, version?, adresse?, seit, anfrage_code? }] }" },
+    Operation { subject: "bench.instanzen.code", description: "One-time pairing code (10 minutes) for a machine without a screen: bench --ohne-oberflaeche --verbinden <url of this bench> --kopplung <code>.", input: InputSchema(&[]), output: "{ code, gilt_minuten, hinweis }" },
+    Operation { subject: "bench.instanzen.entkoppeln", description: "Remove the pairing of another bench (name or id); a running connection is closed.", input: InputSchema(&[("name", "string")]), output: "{ name, id, status }" },
+
     Operation { subject: "bench.task.search", description: "Semantic search across task notes.", input: InputSchema(&[("query", "string"), ("n", "number (optional, default 5)"), ("include_finished", "boolean (optional)")]), output: "{ results[] }" },
 ];

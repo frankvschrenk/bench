@@ -23,7 +23,7 @@ use rmcp::schemars;
 use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler};
 use serde::Deserialize;
 
-pub use operations::manifest_json;
+pub use operations::{input_fields, manifest_json};
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 

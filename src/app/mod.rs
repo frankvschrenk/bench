@@ -7,7 +7,7 @@ mod style;
 mod task;
 mod users;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
@@ -46,6 +46,10 @@ pub struct BenchApp {
     runtime: Runtime,
     state: Arc<AppState>,
     events: Receiver<UiEvent>,
+    /// andere Benches, die sich hier melden (Kopplung bestätigen auf „Schnittstelle“)
+    verbund: Arc<crate::verbund::Zentrale>,
+    /// Kopplungsanfragen, zu denen schon ein Hinweis kam
+    angezeigt: HashSet<String>,
     /// The window's copy of the settings (the backend holds the live one).
     settings: BenchSettings,
     /// Local services (Schnittstelle, Gedächtnis): name → (detail, up).
@@ -67,12 +71,14 @@ pub struct BenchApp {
 }
 
 impl BenchApp {
-    pub fn new(runtime: Runtime, backend: Backend) -> Self {
-        let Backend { state, iam, events, settings, api_token } = backend;
+    pub fn new(runtime: Runtime, backend: Backend, events: Receiver<UiEvent>) -> Self {
+        let Backend { state, iam, verbund, settings, api_token } = backend;
         let mut app = Self {
             runtime,
             state,
             events,
+            verbund,
+            angezeigt: HashSet::new(),
             settings,
             statuses: HashMap::new(),
             page: PAGE_TOOLS,
@@ -125,15 +131,31 @@ impl BenchApp {
             || next.memory_dir != o.memory_dir
             || next.llm_url != o.llm_url
             || next.llm_model != o.llm_model
-            || next.iam_issuer != o.iam_issuer;
+            || next.iam_issuer != o.iam_issuer
+            || next.verbinden_mit != o.verbinden_mit
+            || next.verbund_netz != o.verbund_netz;
         match self.runtime.block_on(self.state.save_settings(next.clone())) {
             Ok(()) => {
                 self.settings = next;
                 self.reset_drafts();
                 let toast = Toast::success("Gespeichert");
-                self.toasts.add(if restart { toast.subtitle("Ports, Gedächtnis und IdP gelten nach einem Neustart der Bench.") } else { toast });
+                self.toasts.add(if restart { toast.subtitle("Ports, Gedächtnis, IdP und Verbund gelten nach einem Neustart der Bench.") } else { toast });
             }
             Err(e) => self.toasts.add(Toast::error("Speichern fehlgeschlagen").subtitle(e)),
+        }
+    }
+
+    /// Neue Kopplungsanfrage: Hinweis, damit Frank sie bestätigen kann
+    fn anfragen_melden(&mut self) {
+        for i in self.verbund.liste() {
+            if let Some(code) = &i.anfrage_code {
+                if self.angezeigt.insert(i.id.clone()) {
+                    self.toasts.add(
+                        Toast::warning(format!("„{}“ möchte sich koppeln – Code {code}", i.name))
+                            .subtitle("Bestätigen unter Schnittstelle → Andere Rechner (Code mit dem anderen Rechner vergleichen)."),
+                    );
+                }
+            }
         }
     }
 
@@ -188,6 +210,11 @@ impl BenchApp {
 impl eframe::App for BenchApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_events();
+        self.anfragen_melden();
+        if self.page == PAGE_INTERFACE {
+            // Liste der anderen Rechner und Wartezeiten laufen mit
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        }
 
         egui::Panel::top("header").exact_size(48.0).frame(Frame::NONE).show(ui, |ui| {
             let unread_errors = u32::from(self.logs.has_errors() && self.page != PAGE_LOGS);
@@ -225,12 +252,14 @@ impl eframe::App for BenchApp {
                     PAGE_USERS => self.users.show(ui, &self.runtime, &mut self.toasts),
                     page => {
                         let settings = self.settings.clone();
+                        let verbund = self.verbund.clone();
+                        let eigener = self.statuses.get("Verbund").cloned();
                         let next = egui::ScrollArea::vertical()
                             .auto_shrink(false)
                             .show(ui, |ui| match page {
                                 PAGE_GENERAL => self.general.show(ui, &settings),
                                 PAGE_DATABASE => self.database.show(ui, &settings),
-                                PAGE_INTERFACE => self.interface.show(ui, &settings),
+                                PAGE_INTERFACE => self.interface.show(ui, &settings, &verbund, eigener.as_ref()),
                                 PAGE_ROOTS => self.roots.show(ui, &settings),
                                 _ => None,
                             })

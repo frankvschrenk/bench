@@ -4,7 +4,7 @@
 // user saves; the app persists it and applies it. Roots save on every
 // add/remove, as in the Tauri bench.
 
-use carbon_egui::{Button, ButtonKind, ButtonSize, Checkbox, Column, DataTable, Form, Icon, TableAction, TableSize, TextArea, TextInput};
+use carbon_egui::{Button, ButtonKind, ButtonSize, Checkbox, Column, DataTable, Form, Icon, TableAction, TableSize, Tag, TagColor, TagSize, TextArea, TextInput};
 use egui::Ui;
 
 use super::style;
@@ -183,19 +183,31 @@ pub struct InterfacePage {
     port: String,
     network: bool,
     token: String,
+    verbund_netz: bool,
+    verbinden_mit: String,
+    /// zuletzt erzeugter Einmalcode und wann
+    code: Option<(String, std::time::Instant)>,
 }
 
 impl InterfacePage {
     pub fn new(token: String) -> Self {
-        Self { port: String::new(), network: false, token }
+        Self { port: String::new(), network: false, token, verbund_netz: false, verbinden_mit: String::new(), code: None }
     }
 
     pub fn reset(&mut self, s: &BenchSettings) {
         self.port = s.api_port.to_string();
         self.network = s.api_network;
+        self.verbund_netz = s.verbund_netz;
+        self.verbinden_mit = s.verbinden_mit.clone();
     }
 
-    pub fn show(&mut self, ui: &mut Ui, s: &BenchSettings) -> Option<BenchSettings> {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        s: &BenchSettings,
+        verbund: &crate::verbund::Zentrale,
+        eigener: Option<&(String, bool)>,
+    ) -> Option<BenchSettings> {
         style::page_title(
             ui,
             "Schnittstelle",
@@ -247,6 +259,28 @@ impl InterfacePage {
                 })
                 .response
             });
+            form.section("Andere Rechner");
+            form.full(|ui| {
+                ui.add(Checkbox::new(
+                    &mut self.verbund_netz,
+                    format!("Andere Rechner im Netz dürfen sich hier melden (Port {}, nur Anmeldung – nicht /call und /mcp)", s.api_port.wrapping_add(1)),
+                ))
+            });
+            form.full(|ui| self.andere_rechner(ui, s, verbund));
+            form.section("Bei einer anderen Bench melden");
+            form.full(|ui| {
+                ui.add(
+                    TextInput::new(&mut self.verbinden_mit)
+                        .label("Verbinden mit")
+                        .placeholder("http://192.168.8.214:4321")
+                        .helper_text("Diese Bench meldet sich von sich aus dort (meist der Mac); hier muss kein Port offen sein. Leer = nicht melden. Gilt nach Neustart."),
+                )
+            });
+            if let Some((text, ok)) = eigener {
+                form.full(|ui| {
+                    Tag::new(text.as_str()).color(if *ok { TagColor::Green } else { TagColor::Magenta }).size(TagSize::Small).show(ui).response
+                });
+            }
             form.section("Claude einrichten");
             form.full(|ui| {
                 ui.add(
@@ -261,7 +295,79 @@ impl InterfacePage {
             form.full(|ui| save = save_button(ui, port.is_some()));
         });
         let port = port?;
-        save.then(|| BenchSettings { api_port: port, api_network: self.network, ..s.clone() })
+        save.then(|| BenchSettings {
+            api_port: port,
+            api_network: self.network,
+            verbund_netz: self.verbund_netz,
+            verbinden_mit: self.verbinden_mit.trim().to_string(),
+            ..s.clone()
+        })
+    }
+
+    /// Gemeldete, gekoppelte und wartende Rechner; Koppeln bestätigt nur Frank hier.
+    fn andere_rechner(&mut self, ui: &mut Ui, s: &BenchSettings, verbund: &crate::verbund::Zentrale) -> egui::Response {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            let liste = verbund.liste();
+            if liste.is_empty() {
+                ui.label("Noch kein anderer Rechner gemeldet.");
+            }
+            for i in liste {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (text, farbe) = match (&i.anfrage_code, i.verbunden) {
+                        (Some(_), _) => ("möchte sich koppeln", TagColor::Magenta),
+                        (None, true) => ("verbunden", TagColor::Green),
+                        (None, false) => ("getrennt", TagColor::Gray),
+                    };
+                    Tag::new(text).color(farbe).size(TagSize::Small).show(ui);
+                    let mut zeile = i.name.clone();
+                    if let Some(code) = &i.anfrage_code {
+                        zeile.push_str(&format!(" – Code {code}"));
+                    }
+                    if !i.adresse.is_empty() {
+                        zeile.push_str(&format!(" · {}", i.adresse));
+                    }
+                    if !i.version.is_empty() {
+                        zeile.push_str(&format!(" · {}", i.version));
+                    }
+                    zeile.push_str(&format!(" · {}", i.seit));
+                    ui.label(zeile);
+                    if i.anfrage_code.is_some() {
+                        if ui.add(Button::new("Koppeln").size(ButtonSize::Small)).clicked() {
+                            verbund.beantworten(&i.id, true);
+                        }
+                        if ui.add(Button::new("Ablehnen").kind(ButtonKind::Tertiary).size(ButtonSize::Small)).clicked() {
+                            verbund.beantworten(&i.id, false);
+                        }
+                    } else if ui.add(Button::new("Entkoppeln").kind(ButtonKind::Tertiary).size(ButtonSize::Small)).clicked() {
+                        let _ = verbund.entkoppeln(&i.id);
+                    }
+                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if ui
+                    .add(Button::new("Einmalcode erzeugen").icon(Icon::Add).kind(ButtonKind::Tertiary).size(ButtonSize::Small))
+                    .on_hover_text("Für einen Rechner ohne Bildschirm: 10 Minuten gültig, koppelt ohne Bestätigung hier.")
+                    .clicked()
+                {
+                    self.code = Some((verbund.code_erzeugen(), std::time::Instant::now()));
+                }
+                if let Some((code, seit)) = &self.code {
+                    let rest = 600u64.saturating_sub(seit.elapsed().as_secs());
+                    if rest > 0 {
+                        ui.label(format!("Code {code} – noch {} min {} s", rest / 60, rest % 60));
+                        let befehl = format!("bench --ohne-oberflaeche --verbinden http://<dieser Rechner>:{} --kopplung {code}", s.api_port.wrapping_add(1));
+                        if ui.add(Button::new("Befehl kopieren").icon(Icon::Copy).kind(ButtonKind::Ghost).size(ButtonSize::Small)).clicked() {
+                            ui.ctx().copy_text(befehl);
+                        }
+                    }
+                }
+            });
+        })
+        .response
     }
 }
 

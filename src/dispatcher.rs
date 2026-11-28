@@ -83,6 +83,9 @@ pub async fn call(subject: &str, args: Value, ctx: &Ctx, ui: &UiSink, event_log:
 // Route a request, applying the deadline. Returns None for an unknown subject
 // (the dispatcher renders that as an error without telemetry).
 async fn route(subject: &str, args: Value, ctx: &Ctx) -> Option<Result<Value, ToolError>> {
+    if let Err(e) = known_fields(subject, &args) {
+        return Some(Err(e));
+    }
     if is_unlimited(subject) {
         tools::route(subject, args, ctx).await
     } else {
@@ -96,6 +99,34 @@ async fn route(subject: &str, args: Value, ctx: &Ctx) -> Option<Result<Value, To
     }
 }
 
+/// Fields the operation does not know are an error (listing the known ones) – a misspelt optional
+/// field used to be ignored silently, e.g. handbook.get {key} returned the whole handbook.
+fn known_fields(subject: &str, args: &Value) -> Result<(), ToolError> {
+    let (Some(allowed), Some(obj)) = (bench_tools::input_fields(subject), args.as_object()) else { return Ok(()) };
+    let unknown: Vec<&str> = obj.keys().map(String::as_str).filter(|k| !allowed.contains(k)).collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    let allowed = if allowed.is_empty() { "none".to_string() } else { allowed.join(", ") };
+    Err(ToolError::Msg(format!("{subject}: unknown field(s) {} – allowed: {allowed}", unknown.join(", "))))
+}
+
 fn err_json(message: &str) -> String {
     json!({ "error": message }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unbekannte_felder() {
+        assert!(known_fields("bench.handbook.get", &json!({"repo": "x", "keys": ["a"]})).is_ok());
+        let e = known_fields("bench.handbook.get", &json!({"repo": "x", "key": "a"})).unwrap_err().to_string();
+        assert!(e.contains("unknown field(s) key") && e.contains("allowed: repo, keys"), "{e}");
+        assert!(known_fields("bench.fs.allowed_roots", &json!({})).is_ok());
+        assert!(known_fields("bench.fs.allowed_roots", &json!({"x": 1})).unwrap_err().to_string().contains("allowed: none"));
+        // unbekannte Operation: das meldet der Dispatcher selbst
+        assert!(known_fields("bench.gibts.nicht", &json!({"x": 1})).is_ok());
+    }
 }

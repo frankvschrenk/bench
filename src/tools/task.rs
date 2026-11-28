@@ -113,7 +113,7 @@ async fn start(args: Value, ctx: &Ctx) -> Result<Value, ToolError> {
 async fn note(args: Value, ctx: &Ctx) -> Result<Value, ToolError> {
     let a: NoteArgs = serde_json::from_value(args)?;
     if !NOTE_KINDS.contains(&a.kind.as_str()) {
-        return Err(ToolError::Msg(format!("task_note: invalid kind \"{}\"", a.kind)));
+        return Err(ToolError::Msg(format!("task_note: invalid kind \"{}\" – allowed: {}", a.kind, NOTE_KINDS.join(", "))));
     }
     let pool = open_db(ctx, "task_note").await?;
     let vec = embed(&a.text).await;
@@ -141,7 +141,7 @@ async fn note(args: Value, ctx: &Ctx) -> Result<Value, ToolError> {
 async fn link(args: Value, ctx: &Ctx) -> Result<Value, ToolError> {
     let a: LinkArgs = serde_json::from_value(args)?;
     if !EDGE_KINDS.contains(&a.kind.as_str()) {
-        return Err(ToolError::Msg(format!("task_link: invalid kind \"{}\"", a.kind)));
+        return Err(ToolError::Msg(format!("task_link: invalid kind \"{}\" – allowed: {}", a.kind, EDGE_KINDS.join(", "))));
     }
     let pool = open_db(ctx, "task_link").await?;
     sqlx::query(
@@ -162,7 +162,7 @@ async fn finish(args: Value, ctx: &Ctx) -> Result<Value, ToolError> {
     let a: FinishArgs = serde_json::from_value(args)?;
     let status = a.status.unwrap_or_else(|| "done".to_string());
     if status != "done" && status != "abandoned" {
-        return Err(ToolError::Msg(format!("task_finish: invalid status \"{status}\"")));
+        return Err(ToolError::Msg(format!("task_finish: invalid status \"{status}\" – allowed: done, abandoned")));
     }
     let pool = open_db(ctx, "task_finish").await?;
     sqlx::query("UPDATE task SET status = $1, outcome = $2, finished_at = now() WHERE id = $3")

@@ -45,6 +45,12 @@ pub struct BenchSettings {
     /// (nur dieser Rechner). Steht ein anderer Host als localhost darin, lauscht der IdP
     /// im Netz (0.0.0.0) – so erreichen ihn Server und Browser auf anderen Rechnern.
     pub iam_issuer: String,
+    /// Bei einer anderen Bench melden (Zentrale, meist der Mac), z. B. "http://192.168.8.214:4321"
+    /// oder über einen SSH-Tunnel "http://127.0.0.1:4320". Leer = nicht melden. Gilt nach Neustart.
+    pub verbinden_mit: String,
+    /// Andere Rechner im Netz dürfen sich hier melden: zusätzlich 0.0.0.0:<apiPort+1>, nur /verbund
+    /// (nicht /call und /mcp). Gilt nach Neustart.
+    pub verbund_netz: bool,
 }
 
 impl Default for BenchSettings {
@@ -64,6 +70,8 @@ impl Default for BenchSettings {
             dsn: String::new(),
             app_database: String::new(),
             iam_issuer: String::new(),
+            verbinden_mit: String::new(),
+            verbund_netz: false,
         }
     }
 }

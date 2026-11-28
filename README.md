@@ -21,6 +21,8 @@ Die Bench lauscht auf `127.0.0.1:4320` (Einstellungen → Schnittstelle; Port un
 | `/mcp` | MCP über Streamable HTTP: `list_operations`, `set_target`, `send_message` | ja |
 | `/call/<operation>` | POST mit JSON-Payload, Antwort = JSON der Operation (für bench-mcp) | ja |
 | `/health` | `{ok, instance, version, memory}` | nein |
+| `/an/<name>/call/<operation>` | wie `/call`, aber auf einer anderen Bench, die sich hier gemeldet hat | ja |
+| `/verbund` | WebSocket: eine andere Bench meldet sich (eigene Kopplung statt Token) | nein |
 
 Das Token (`Authorization: Bearer …`) liegt als `api-token` im Datenordner und
 entsteht beim ersten Start. Auf der Seite „Schnittstelle“ stehen die fertigen
@@ -34,6 +36,35 @@ Befehle für Claude Code und Claude Desktop.
   `~/.config/bench-mcp/targets.json` ein:
   `{ "linux": { "url": "http://192.168.8.135:4320", "token": "…" } }`
   (die Bench dort mit „im Netz erreichbar“). `set_target linux` wählt sie aus.
+  Einfacher: die andere Bench meldet sich selbst (nächster Abschnitt) – dann
+  braucht es keinen Eintrag; Ziele, die nicht in `targets.json` stehen, gehen
+  über die lokale Bench an die gemeldete.
+
+## Andere Rechner melden sich (seit 28.11.2026)
+
+Eine Bench auf einem Testrechner oder Server baut von sich aus eine Leitung zur
+Bench auf dem Mac auf – dort muss kein Port offen sein, kein Token abgetippt
+werden. Der Mac schickt Aufrufe über diese Leitung, der andere Rechner führt
+sie aus.
+
+- **Am anderen Rechner:** Einstellungen → Schnittstelle → „Verbinden mit“
+  (z. B. `http://192.168.8.214:4321`), oder ohne Fenster:
+  `bench --ohne-oberflaeche --name last --verbinden http://127.0.0.1:4320 --wurzel /home/ephemer`
+  (`--hilfe` zeigt alle Optionen; unter Linux ohne Bildschirm startet die Bench
+  von selbst ohne Fenster, ohne Dev-IdP und OTLP-Empfang).
+- **Koppeln, einmalig:** der andere Rechner zeigt einen vierstelligen Code, am
+  Mac erscheint die Anfrage unter Schnittstelle → Andere Rechner → „Koppeln“.
+  Für Server ohne Bildschirm am Mac einen Einmalcode erzeugen (Knopf oder
+  `bench.instanzen.code`, 10 Minuten) und `--kopplung <code>` mitgeben.
+  Danach merken sich beide ein Geheimnis (`verbindung.json` bzw.
+  `instanzen.json` im Datenordner; der Mac speichert nur den SHA-256).
+- **Im Heimnetz:** am Mac „Andere Rechner im Netz dürfen sich hier melden“ –
+  das öffnet nur `/verbund` auf Port 4321, nicht `/call` und `/mcp`. Über das
+  Internet (z. B. Google) die Leitung durch einen SSH-Rückwärtstunnel führen
+  (`-R 4320:localhost:4320`, dann `--verbinden http://127.0.0.1:4320`); die
+  Leitung selbst ist unverschlüsselt.
+- **Ansprechen:** `send_message` mit `target: "<name>"`; `bench.instanzen.liste`
+  zeigt, wer verbunden ist.
 
 ## Workspace
 
