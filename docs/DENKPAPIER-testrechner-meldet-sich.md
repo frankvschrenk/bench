@@ -51,3 +51,28 @@ Die Richtung wieder umdrehen, ohne NATS zurückzuholen:
 - Mac im Heimnetz hat eine feste Adresse? (Sonst mDNS-Name `Mac-mini-von-Frank.local`.)
 - Verbindung verschlüsseln (Heimnetz: Schlüssel aus der Kopplung reicht für Signatur/Auth; TLS erst,
   wenn es über das Heimnetz hinausgeht).
+
+## Nachtrag 28.11.2026: Bench auf den Google-Servern (Frank: „würde die Bench auf den Servern helfen?“)
+
+Anlass: Google-Test des ephemerline-Verbunds (P-047). Alles lief per SSH vom Mac über den Hotspot:
+ein SSH-Aufruf je Schritt, verlorene Verbindungsaufbauten (Bau abgebrochen, Ausgabe weg; Anhalte-Probe
+unvollständig; `git fetch` gescheitert), `bench.exec.exec` bricht nach ~140 s ab, Anführungszeichen
+über SSH, `pkill -f` trifft die eigene Shell, Messungen mit der Laufzeit des Hotspots.
+
+Idee:
+
+- **Nur auf der VM „last“** (ggf. „bau“), nicht auf den Knoten – die bleiben wie in Produktion
+  (dort keine Shell-Bench). „last“ erreicht alle Knoten intern.
+- **Ohne Oberfläche**: Die Werkzeuge liegen schon in `crates/bench-tools`, die Schnittstelle in
+  `src/api.rs`; es fehlt ein Start ohne eframe (`bench --ohne-oberflaeche` oder eigenes Programm
+  `bench-dienst`), unter Linux ohne Bildschirm. Das ist dieselbe Entkopplung, die für mehrere Rechner
+  ohnehin nötig ist.
+- **Verbindung** wie oben: Die Server-Bench meldet sich beim Mac. Direkt geht das nicht (Mac hinter dem
+  Hotspot), aber der SSH-Rückwärtstunnel zum Bench-IdP läuft schon – ein zweites `-R 4320:localhost:4320`
+  und die Server-Bench wählt `localhost:4320`, das am Mac endet. In Google kein zusätzlicher Port.
+- **Gewinn**: Befehle laufen in Google weiter, auch wenn die Leitung kurz weg ist; lange Läufe als
+  Sitzung (exec_start/exec_read); Protokolle direkt lesen; Messungen aus dem Rechenzentrum statt
+  über den Hotspot.
+- **Sicherheit**: Bench = Shell. Nur auf Test-/Entwicklungsrechnern, nie auf Produktionsknoten;
+  Kopplungsschlüssel wie oben; Wurzeln auf das Arbeitsverzeichnis beschränken.
+- Einrichten per OpenTofu/`gcp-verbund.sh` (Linux-Programm aus der Bau-VM), nicht von Hand.
