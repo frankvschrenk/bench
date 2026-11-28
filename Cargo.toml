@@ -1,6 +1,6 @@
 [package]
 name = "bench"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 authors = ["Frank von Schrenk"]
 description = "bench — tool interface for Claude (MCP over HTTP), desktop app (egui + carbon-egui) or without a window"
