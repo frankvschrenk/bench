@@ -2,7 +2,10 @@
 # Baut die Bench im Release-Modus und packt sie als macOS-App:
 #   target/release/bundle/Bench.app
 # bench-mcp (stdio-Brücke für Claude Desktop) liegt mit in Contents/MacOS.
-# Ad-hoc signiert, damit macOS sie ohne Entwicklerzertifikat startet.
+# Signiert mit dem ersten Entwicklerzertifikat im Schlüsselbund (SIGN_ID überschreibt),
+# sonst ad-hoc. Mit festem Zertifikat behalten macOS-Freigaben (Bildschirmaufnahme,
+# Bedienungshilfen) auch nach einem Neubau ihre Gültigkeit; ad-hoc gilt jede
+# Freigabe nur für genau den einen Build.
 # Optional: ZIP=1 legt daneben ein zip für Artefakte/Releases an.
 set -euo pipefail
 
@@ -34,11 +37,14 @@ cat > "$BUNDLE/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSScreenCaptureUsageDescription</key><string>Bench nimmt auf Wunsch Bildschirmfotos auf, damit der Assistent Oberflächen prüfen kann.</string>
 </dict>
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$BUNDLE"
+SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development[^"]*\)".*/\1/p' | head -n1)}"
+codesign --force --deep --sign "${SIGN_ID:--}" "$BUNDLE"
+echo "signiert: ${SIGN_ID:-ad-hoc}"
 echo "fertig: $BUNDLE"
 
 if [ "${ZIP:-0}" = "1" ]; then
