@@ -101,7 +101,18 @@ pub(crate) fn normalize_repo(repo: &str) -> String {
         None => r.to_string(),
     };
     let t = r.trim_end_matches('/');
-    if t.is_empty() { r } else { t.to_string() }
+    let t = if t.is_empty() { r.clone() } else { t.to_string() };
+    main_repo_of_worktree(&t).unwrap_or(t)
+}
+
+/// Ein git-Worktree (`git worktree add …`) hat statt eines `.git`-Ordners eine `.git`-Datei mit
+/// `gitdir: <haupt-repo>/.git/worktrees/<name>` – Handbuch und Tasks gehören zum Haupt-Repo
+/// (Agenten arbeiten in Worktrees und bekamen sonst ein leeres context.brief).
+fn main_repo_of_worktree(path: &str) -> Option<String> {
+    let text = std::fs::read_to_string(std::path::Path::new(path).join(".git")).ok()?;
+    let gitdir = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
+    let (main, _) = gitdir.split_once("/.git/worktrees/")?;
+    (!main.is_empty()).then(|| main.trim_end_matches('/').to_string())
 }
 
 /// Same repo if equal, or if one side is a bare name ("waki") that equals the
@@ -510,6 +521,12 @@ mod tests {
         assert_eq!(normalize_repo("~/repro/waki/"), format!("{home}/repro/waki"));
         assert_eq!(normalize_repo(" /a/b// "), "/a/b");
         assert_eq!(normalize_repo("*"), "*");
+        // git-Worktree: .git-Datei zeigt auf das Haupt-Repo
+        let d = std::env::temp_dir().join(format!("bench-wt-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(".git"), "gitdir: /Users/x/repro/haupt/.git/worktrees/zweig\n").unwrap();
+        assert_eq!(normalize_repo(d.to_str().unwrap()), "/Users/x/repro/haupt");
+        std::fs::remove_dir_all(&d).unwrap();
         assert!(check_key("a|b").is_err() && check_key(" ").is_err() && check_key("build").is_ok());
     }
 }
