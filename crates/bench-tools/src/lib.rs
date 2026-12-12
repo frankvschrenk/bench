@@ -166,6 +166,8 @@ pub fn reply_timeout(subject: &str, payload: &serde_json::Value) -> std::time::D
         .get("timeout_seconds")
         .and_then(|v| v.as_u64())
         .or_else(|| subject.ends_with("exec.exec").then_some(60))
+        // exec_read mit Wartezeit (gekappt bei 50 s)
+        .or_else(|| payload.get("wait_seconds").and_then(|v| v.as_f64()).map(|w| w.clamp(0.0, 50.0).ceil() as u64))
         .map(|s| s.min(3600) + 5)
         .unwrap_or(30);
     std::time::Duration::from_secs(secs.max(30))

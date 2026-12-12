@@ -28,7 +28,7 @@ const HANDLER_DEADLINE: Duration = Duration::from_millis(25_000);
 fn is_unlimited(subject: &str) -> bool {
     matches!(
         subject,
-        "bench.exec.exec" | "bench.exec.exec_start" | "bench.git.push" | "bench.pg.reset"
+        "bench.exec.exec" | "bench.exec.exec_start" | "bench.exec.exec_read" | "bench.fs.ocr" | "bench.git.push" | "bench.pg.reset"
     )
 }
 

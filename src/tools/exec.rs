@@ -60,7 +60,7 @@ pub async fn handle(op: &str, args: Value, ctx: &Ctx) -> Option<Result<Value, To
     let result = match op {
         "exec" => exec(args, &ctx.roots).await,
         "exec_start" => exec_start(args, &ctx.roots).await,
-        "exec_read" => exec_read(args),
+        "exec_read" => exec_read(args).await,
         "exec_stop" => exec_stop(args),
         "which" => which(args).await,
         _ => return None,
@@ -230,10 +230,22 @@ async fn exec_start(args: Value, roots: &RootRegistry) -> Result<Value, ToolErro
     Ok(json!({ "session_id": session_id, "status": "started" }))
 }
 
-// Drain and return the buffered output since the last read. Synchronous: it
-// only takes the std Mutexes briefly (mem::take), never across an await.
-fn exec_read(args: Value) -> Result<Value, ToolError> {
-    let a: SessionArg = serde_json::from_value(args)?;
+#[derive(Deserialize)]
+struct ReadArgs {
+    session_id: String,
+    /// Warten (höchstens 50 s), bis neue Ausgabe da ist oder der Prozess endet – erspart
+    /// Schleifen mit sleep über die Geräte-Brücke
+    wait_seconds: Option<f64>,
+}
+
+/// Obergrenze für `wait_seconds` (die Brücke wartet wait_seconds + 5 s)
+const MAX_WAIT: f64 = 50.0;
+
+// Drain and return the buffered output since the last read. With `wait_seconds` it first waits
+// (polling every 100 ms) until there is new output or the child has exited. The std Mutexes are
+// only held for the check / mem::take, never across an await.
+async fn exec_read(args: Value) -> Result<Value, ToolError> {
+    let a: ReadArgs = serde_json::from_value(args)?;
     let session = sessions().lock().unwrap().get(&a.session_id).cloned();
     let Some(session) = session else {
         return Err(ToolError::Msg(format!(
@@ -241,6 +253,13 @@ fn exec_read(args: Value) -> Result<Value, ToolError> {
             a.session_id
         )));
     };
+    if let Some(w) = a.wait_seconds.filter(|w| *w > 0.0) {
+        let ende = Instant::now() + Duration::from_secs_f64(w.min(MAX_WAIT));
+        let leer = |s: &Session| s.stdout.lock().unwrap().is_empty() && s.stderr.lock().unwrap().is_empty();
+        while Instant::now() < ende && session.running.load(Ordering::SeqCst) && leer(&session) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
     let stdout_delta = std::mem::take(&mut *session.stdout.lock().unwrap());
     let stderr_delta = std::mem::take(&mut *session.stderr.lock().unwrap());
     let running = session.running.load(Ordering::SeqCst);
@@ -382,4 +401,30 @@ fn truncate_at(s: String, max: usize) -> (String, bool) {
 
 fn path_str(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// exec_read mit wait_seconds kommt zurück, sobald Ausgabe da ist – nicht erst nach der Wartezeit
+    #[tokio::test]
+    async fn exec_read_wartet_auf_ausgabe() {
+        let tmp = std::env::temp_dir();
+        let roots = crate::roots::build_root_registry(&[tmp.display().to_string()]);
+        let s = exec_start(json!({"command": "sh", "args": ["-c", "sleep 0.4; echo hallo"], "cwd": tmp.display().to_string()}), &roots).await.unwrap();
+        let id = s["session_id"].as_str().unwrap().to_string();
+        let t = Instant::now();
+        let r = exec_read(json!({"session_id": id, "wait_seconds": 10})).await.unwrap();
+        assert_eq!(r["stdout_delta"], "hallo\n", "{r}");
+        assert!(t.elapsed() < Duration::from_secs(3), "kam erst nach {:?}", t.elapsed());
+        // ohne Wartezeit wie bisher sofort
+        let t = Instant::now();
+        let r = exec_read(json!({"session_id": id})).await.unwrap();
+        assert_eq!(r["stdout_delta"], "");
+        assert!(t.elapsed() < Duration::from_millis(200));
+        // nach dem Ende wartet es nicht
+        let r = exec_read(json!({"session_id": id, "wait_seconds": 10})).await.unwrap();
+        assert!(r["running"] == false || r["exit_code"].is_null());
+    }
 }

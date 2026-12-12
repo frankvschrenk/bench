@@ -17,6 +17,7 @@ pub mod git;
 pub mod handbook;
 pub mod instanzen;
 pub mod memory;
+pub mod ocr;
 pub mod patch;
 pub mod pg;
 pub mod search;
