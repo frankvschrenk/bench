@@ -29,9 +29,9 @@ pub struct Backend {
 }
 
 /// Start the backend. `fenster` false = ohne Oberfläche (Server): no Dev-IdP, no OTLP receiver –
-/// both only feed the window or serve the Mac. `kopplung`: one-time code for reporting in
-/// (--kopplung).
-pub fn start(runtime: &Runtime, ui: UiSink, fenster: bool, kopplung: Option<String>) -> Backend {
+/// both only feed the window or serve the Mac; `mit_iam` starts the Dev-IdP anyway (--mit-iam,
+/// e.g. a second bench for tests). `kopplung`: one-time code for reporting in (--kopplung).
+pub fn start(runtime: &Runtime, ui: UiSink, fenster: bool, mit_iam: bool, kopplung: Option<String>) -> Backend {
     let data_dir = crate::data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
 
@@ -50,7 +50,7 @@ pub fn start(runtime: &Runtime, ui: UiSink, fenster: bool, kopplung: Option<Stri
     // damit die kid über Neustarts gleich bleibt.
     let iam_state = Arc::new(IamState::default());
     let key_path = data_dir.join("iam").join("signing-key.pem");
-    if fenster {
+    if fenster || mit_iam {
         runtime.spawn(iam::start(loaded.clone(), key_path, iam_state.clone()));
     }
 
@@ -89,12 +89,13 @@ pub fn start(runtime: &Runtime, ui: UiSink, fenster: bool, kopplung: Option<Stri
     let boot_token = token.clone();
     let window_settings = loaded.clone();
     let boot_verbund = verbund.clone();
+    let boot_iam = iam_state.clone();
     runtime.spawn(async move {
         let event_log = Arc::new(EventLog::open(&db_path).await);
         if fenster {
             observe::start_otlp(loaded.otlp_port, ui.clone());
         }
-        let api = crate::api::Api::new(&loaded, shared, memory, ui.clone(), event_log, boot_token, boot_verbund);
+        let api = crate::api::Api::new(&loaded, shared, memory, ui.clone(), event_log, boot_token, boot_verbund, boot_iam);
         tokio::spawn(crate::api::serve(api.clone(), loaded.api_port, loaded.api_network, loaded.verbund_netz));
         // report in at another bench (usually the Mac)
         let url = loaded.verbinden_mit.trim().to_string();

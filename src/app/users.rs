@@ -4,6 +4,9 @@
 // (= login name) and username, the group list, set password, delete. A status
 // line shows whether the IdP is up and its issuer.
 //
+// Second view (content switcher): SCIM-Ziele – where the bench delivers its
+// users (SCIM 2.0, like Entra ID at a customer), with status per target.
+//
 // Groups carry the authorization contract: oos derives a role by splitting
 // each group name on "-" and ranking admin > manager > user, so the group
 // input hints at the "oos-admin" shape.
@@ -11,13 +14,17 @@
 use std::sync::Arc;
 
 use carbon_egui::theme::color;
-use carbon_egui::{Button, ButtonKind, ButtonSize, Form, Icon, Modal, ModalSize, StructuredList, Tag, TagSize, TextInput, Toast, Toasts};
+use carbon_egui::{
+    Button, ButtonKind, ButtonSize, ContentSwitcher, Form, Icon, Modal, ModalSize, StructuredList, Tag, TagColor, TagSize, TextInput, Toast, Toasts,
+};
 use egui::{Key, RichText, Ui};
 use tokio::runtime::Runtime;
 
 use super::style;
 use super::task::{self, Pending};
-use crate::iam::{self, store::IamUser, IamInfo, IamState};
+use crate::iam::{self, scim::ZielInfo, store::IamUser, IamInfo, IamState};
+
+const ANSICHT_SCIM: usize = 1;
 
 const GROUP_HINT: &str = "Die Rolle ergibt sich aus dem Gruppennamen, geteilt an „-“: admin > manager > user, z. B. oos-admin.";
 
@@ -26,6 +33,9 @@ enum Reply {
     Users(Result<Vec<IamUser>, String>),
     Created(Result<IamUser, String>),
     Done(&'static str, Result<(), String>),
+    Ziele(Result<Vec<ZielInfo>, String>),
+    /// SCIM-Aktion fertig: Überschrift, Ergebnistext
+    Scim(&'static str, Result<String, String>),
 }
 
 pub struct UsersView {
@@ -54,6 +64,18 @@ pub struct UsersView {
     n_group_input: String,
 
     delete_open: bool,
+
+    // SCIM-Ziele
+    ansicht: usize,
+    ziele: Vec<ZielInfo>,
+    ziele_fehler: Option<String>,
+    ziele_geladen: Option<std::time::Instant>,
+    ziele_laden: bool,
+    scim_busy: bool,
+    z_name: String,
+    z_url: String,
+    z_token: String,
+    ziel_weg: Option<String>,
 }
 
 impl UsersView {
@@ -79,7 +101,29 @@ impl UsersView {
             n_groups: vec!["oos-user".into()],
             n_group_input: String::new(),
             delete_open: false,
+            // BENCH_ANSICHT=scim: gleich die SCIM-Ziele (Bildschirmfoto mit BENCH_PAGE=2)
+            ansicht: if std::env::var("BENCH_ANSICHT").is_ok_and(|a| a == "scim") { ANSICHT_SCIM } else { 0 },
+            ziele: Vec::new(),
+            ziele_fehler: None,
+            ziele_geladen: None,
+            ziele_laden: false,
+            scim_busy: false,
+            z_name: String::new(),
+            z_url: String::new(),
+            z_token: String::new(),
+            ziel_weg: None,
         }
+    }
+
+    fn reload_ziele(&mut self, rt: &Runtime, ctx: &egui::Context) {
+        self.ziele_laden = true;
+        self.ziele_geladen = Some(std::time::Instant::now());
+        self.run(rt, ctx, |s| Box::pin(async move { Reply::Ziele(iam::scim_list(&s).await) }));
+    }
+
+    fn scim_aktion(&mut self, rt: &Runtime, ctx: &egui::Context, f: impl FnOnce(Arc<IamState>) -> task::BoxFuture<Reply>) {
+        self.scim_busy = true;
+        self.run(rt, ctx, f);
     }
 
     fn run(&mut self, rt: &Runtime, ctx: &egui::Context, f: impl FnOnce(Arc<IamState>) -> task::BoxFuture<Reply>) {
@@ -142,6 +186,24 @@ impl UsersView {
                     self.reload(rt, ctx);
                 }
                 Reply::Done(what, Err(e)) => toasts.add(Toast::error(format!("{what}: fehlgeschlagen")).subtitle(e)),
+                Reply::Ziele(r) => {
+                    self.ziele_laden = false;
+                    match r {
+                        Ok(z) => {
+                            self.ziele = z;
+                            self.ziele_fehler = None;
+                        }
+                        Err(e) => self.ziele_fehler = Some(e),
+                    }
+                }
+                Reply::Scim(what, r) => {
+                    self.scim_busy = false;
+                    match r {
+                        Ok(m) => toasts.add(Toast::success(what).subtitle(m)),
+                        Err(e) => toasts.add(Toast::error(format!("{what}: fehlgeschlagen")).subtitle(e)),
+                    }
+                    self.reload_ziele(rt, ctx);
+                }
             }
         }
     }
@@ -153,6 +215,19 @@ impl UsersView {
             self.reload(rt, &ctx);
         }
         self.handle_replies(rt, &ctx, toasts);
+
+        ui.add(ContentSwitcher::new("users-ansicht", &["Benutzer", "SCIM-Ziele"], &mut self.ansicht).width(320.0).height(32.0).label("Ansicht"));
+        ui.add_space(24.0);
+        if self.ansicht == ANSICHT_SCIM {
+            // Stand alle 3 s nachladen, solange die Ansicht offen ist
+            if !self.ziele_laden && self.ziele_geladen.is_none_or(|t| t.elapsed().as_secs() >= 3) {
+                self.reload_ziele(rt, &ctx);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.scim_view(ui, rt, &ctx));
+            self.scim_dialogs(rt, &ctx);
+            return;
+        }
 
         egui::Panel::left("users-list")
             .exact_size(320.0)
@@ -194,7 +269,11 @@ impl UsersView {
             ui.label(style::helper(if self.loading { "Lädt …" } else { "Noch keine Benutzer." }));
             return;
         }
-        let rows: Vec<[String; 2]> = self.users.iter().map(|u| [u.username.clone(), u.email.clone()]).collect();
+        let rows: Vec<[String; 2]> = self
+            .users
+            .iter()
+            .map(|u| [if u.active { u.username.clone() } else { format!("{} (gesperrt)", u.username) }, u.email.clone()])
+            .collect();
         let mut selected = self.selected;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             StructuredList::new("users", &["Name", "E-Mail"], &rows)
@@ -274,6 +353,24 @@ impl UsersView {
                 }
             });
 
+            form.section("Sperre");
+            form.full(|ui| {
+                let text = if user.active {
+                    "Aktiv. Gesperrte Benutzer können sich nicht anmelden; SCIM-Ziele erfahren es sofort (active=false)."
+                } else {
+                    "Gesperrt: keine Anmeldung, an den SCIM-Zielen active=false."
+                };
+                ui.label(style::helper(text));
+            });
+            form.full(|ui| {
+                let label = if user.active { "Sperren" } else { "Entsperren" };
+                if ui.add(Button::new(label).kind(ButtonKind::Secondary).size(ButtonSize::Medium)).clicked() {
+                    let active = !user.active;
+                    let what = if active { "Entsperrt" } else { "Gesperrt" };
+                    self.run(rt, ctx, move |s| Box::pin(async move { Reply::Done(what, iam::iam_set_active(&s, id, active).await) }));
+                }
+            });
+
             form.section("Gefahrenbereich");
             form.full(|ui| {
                 if ui
@@ -339,6 +436,143 @@ impl UsersView {
             }
         }
     }
+
+    fn scim_view(&mut self, ui: &mut Ui, rt: &Runtime, ctx: &egui::Context) {
+        style::page_title(
+            ui,
+            "SCIM-Ziele",
+            "Die Bench liefert ihre Benutzer per SCIM 2.0 an Anwendungen – wie Entra ID beim Kunden: bei jeder Änderung sofort, sonst alle 10 Minuten.",
+        );
+        ui.horizontal(|ui| {
+            let alle = Button::new("Abgleich jetzt").icon(Icon::Send).size(ButtonSize::Small).compact(true).disabled(self.scim_busy || self.ziele.is_empty());
+            if ui.add(alle).clicked() {
+                self.scim_aktion(rt, ctx, |s| {
+                    Box::pin(async move { Reply::Scim("Abgleich", iam::scim_sync(&s, None).await.map(|z| zusammenfassung(&z))) })
+                });
+            }
+        });
+        ui.add_space(16.0);
+        if let Some(e) = &self.ziele_fehler {
+            ui.label(RichText::new(e).size(12.0).color(color::TEXT_ERROR));
+            ui.add_space(16.0);
+        }
+        if self.ziele.is_empty() && self.ziele_fehler.is_none() {
+            ui.label(style::helper("Noch kein Ziel. ephemerline: per MCP scim_token_create ein Token holen (oder tools/scim_bench.sh), dann unten eintragen."));
+            ui.add_space(16.0);
+        }
+        for z in self.ziele.clone() {
+            egui::Frame::NONE.fill(color::LAYER_01).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                ui.set_width(ui.available_width().min(720.0));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&z.name).size(16.0).color(color::TEXT_PRIMARY));
+                    ui.add_space(8.0);
+                    let (t, c) = match z.ok {
+                        Some(true) => ("ok", TagColor::Green),
+                        Some(false) => ("Fehler", TagColor::Red),
+                        None => ("wartet", TagColor::Gray),
+                    };
+                    Tag::new(t).color(c).size(TagSize::Small).show(ui);
+                    if !z.token_gesetzt {
+                        Tag::new("kein Token").color(TagColor::Magenta).size(TagSize::Small).show(ui);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(style::helper(&z.url));
+                ui.add_space(8.0);
+                if !z.meldung.is_empty() {
+                    let c = if z.ok == Some(false) { color::TEXT_ERROR } else { color::TEXT_SECONDARY };
+                    ui.label(RichText::new(&z.meldung).size(13.0).color(c));
+                }
+                let wann = match &z.zuletzt {
+                    Some(t) => format!("Zuletzt {t} · nächster Lauf in {} s", z.naechster_lauf_s),
+                    None => "Noch nicht gelaufen".to_string(),
+                };
+                let wann = if z.fehlversuche > 0 { format!("{wann} · {} Fehlversuch(e) in Folge", z.fehlversuche) } else { wann };
+                ui.label(style::helper(wann));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let busy = self.scim_busy;
+                    if ui.add(Button::new("Testen").kind(ButtonKind::Tertiary).size(ButtonSize::Small).disabled(busy)).clicked() {
+                        let n = z.name.clone();
+                        self.scim_aktion(rt, ctx, move |s| Box::pin(async move { Reply::Scim("Test", iam::scim_test(&s, n).await) }));
+                    }
+                    ui.add_space(8.0);
+                    if ui.add(Button::new("Abgleich").kind(ButtonKind::Tertiary).size(ButtonSize::Small).disabled(busy)).clicked() {
+                        let n = z.name.clone();
+                        self.scim_aktion(rt, ctx, move |s| {
+                            Box::pin(async move { Reply::Scim("Abgleich", iam::scim_sync(&s, Some(n)).await.map(|z| zusammenfassung(&z))) })
+                        });
+                    }
+                    ui.add_space(8.0);
+                    if ui.add(Button::new("Bearbeiten").kind(ButtonKind::Ghost).size(ButtonSize::Small)).clicked() {
+                        self.z_name = z.name.clone();
+                        self.z_url = z.url.clone();
+                        self.z_token.clear();
+                    }
+                    ui.add_space(8.0);
+                    if ui.add(Button::new("Entfernen").kind(ButtonKind::DangerGhost).icon(Icon::TrashCan).size(ButtonSize::Small)).clicked() {
+                        self.ziel_weg = Some(z.name.clone());
+                    }
+                });
+            });
+            ui.add_space(16.0);
+        }
+
+        let vorhanden = self.ziele.iter().any(|z| z.name == self.z_name.trim());
+        let ok = !self.z_name.trim().is_empty() && !self.z_url.trim().is_empty() && (vorhanden || !self.z_token.trim().is_empty());
+        Form::new().width(520.0).show(ui, |form| {
+            form.section(if vorhanden { "Ziel ändern" } else { "Ziel hinzufügen" });
+            form.full(|ui| ui.add(TextInput::new(&mut self.z_name).label("Name").placeholder("demo").helper_text("Buchstaben, Ziffern, - _ .")));
+            form.full(|ui| {
+                ui.add(
+                    TextInput::new(&mut self.z_url)
+                        .label("Basis-URL")
+                        .placeholder("http://127.0.0.1:3020/scim/v2")
+                        .helper_text("SCIM-Endpunkt der Anwendung (ephemerline: <Server>/scim/v2)"),
+                )
+            });
+            form.full(|ui| {
+                let hilfe = if vorhanden { "Leer lassen = bisheriges Token behalten" } else { "Bearer-Token (ephemerline: MCP scim_token_create) – wird nur im Datenordner gespeichert" };
+                ui.add(TextInput::new(&mut self.z_token).label("Token").password(true).helper_text(hilfe))
+            });
+            form.full(|ui| {
+                if ui.add(Button::new("Speichern").size(ButtonSize::Medium).disabled(!ok || self.scim_busy)).clicked() {
+                    let (n, u) = (self.z_name.trim().to_string(), self.z_url.trim().to_string());
+                    let t = Some(std::mem::take(&mut self.z_token)).filter(|t| !t.trim().is_empty());
+                    self.scim_aktion(rt, ctx, move |s| {
+                        Box::pin(async move { Reply::Scim("SCIM-Ziel gespeichert", iam::scim_set(&s, n, u, t).await.map(|st| format!("{st} – Abgleich läuft"))) })
+                    });
+                }
+            });
+        });
+    }
+
+    fn scim_dialogs(&mut self, rt: &Runtime, ctx: &egui::Context) {
+        let Some(name) = self.ziel_weg.clone() else { return };
+        let mut open = true;
+        let r = Modal::new("scim-weg", &mut open)
+            .title("SCIM-Ziel entfernen?")
+            .label(name.clone())
+            .size(ModalSize::ExtraSmall)
+            .primary("Entfernen")
+            .secondary("Abbrechen")
+            .danger(true)
+            .show(ctx, |ui| {
+                ui.label(format!("„{name}“ bekommt keine Benutzer mehr. Die schon gelieferten Personen bleiben dort, wie sie sind."));
+            });
+        if r.is_some_and(|r| r.primary) {
+            open = false;
+            self.scim_aktion(rt, ctx, move |s| Box::pin(async move { Reply::Scim("SCIM-Ziel entfernt", iam::scim_remove(&s, name).await.map(|_| String::new())) }));
+        }
+        if !open {
+            self.ziel_weg = None;
+        }
+    }
+}
+
+/// Kurztext für den Toast nach einem Abgleich
+fn zusammenfassung(z: &[ZielInfo]) -> String {
+    z.iter().map(|z| format!("{}: {}", z.name, z.meldung)).collect::<Vec<_>>().join(" · ")
 }
 
 // Group list as dismissible tags plus an input; Enter or the button adds.
