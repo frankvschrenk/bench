@@ -60,6 +60,7 @@ Aufruf: bench [Optionen]
 
   --ohne-oberflaeche      ohne Fenster (Server); auch automatisch unter Linux ohne Bildschirm.
                           Ohne Dev-IdP und OTLP-Empfang, Meldungen auf stderr.
+  --mit-iam               Dev-IdP (IAM-Emulation, SCIM-Lieferung) auch ohne Fenster starten
   --name NAME             Instanzname (Ziel für bench-mcp, z. B. \"last\")
   --verbinden URL         bei der Bench URL melden (meist der Mac), z. B. http://127.0.0.1:4320
                           über einen SSH-Tunnel oder http://192.168.8.214:4321 im Heimnetz
@@ -76,6 +77,7 @@ Name, Verbindung, Ordner und Port werden in settings.json im Datenordner gemerkt
 #[derive(Default)]
 struct Aufruf {
     ohne_oberflaeche: bool,
+    mit_iam: bool,
     name: Option<String>,
     verbinden: Option<String>,
     kopplung: Option<String>,
@@ -95,6 +97,7 @@ fn aufruf() -> Aufruf {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--ohne-oberflaeche" | "--headless" => a.ohne_oberflaeche = true,
+            "--mit-iam" => a.mit_iam = true,
             "--name" => a.name = Some(wert(&mut args, &arg)),
             "--verbinden" => a.verbinden = Some(wert(&mut args, &arg)),
             "--kopplung" => a.kopplung = Some(wert(&mut args, &arg)),
@@ -154,9 +157,9 @@ fn uebernehmen(a: &Aufruf) {
 }
 
 /// Ohne Fenster: nur der Dienst, bis SIGTERM / Strg-C
-fn ohne_oberflaeche(runtime: tokio::runtime::Runtime, kopplung: Option<String>) {
+fn ohne_oberflaeche(runtime: tokio::runtime::Runtime, kopplung: Option<String>, mit_iam: bool) {
     eprintln!("[bench] {} ohne Oberfläche, Datenordner {}", env!("CARGO_PKG_VERSION"), data_dir().display());
-    let _backend = boot::start(&runtime, observe::UiSink::protokoll(), false, kopplung);
+    let _backend = boot::start(&runtime, observe::UiSink::protokoll(), false, mit_iam, kopplung);
     runtime.block_on(async {
         #[cfg(unix)]
         {
@@ -186,7 +189,7 @@ fn main() -> eframe::Result {
         .expect("start tokio runtime");
 
     if a.ohne_oberflaeche {
-        ohne_oberflaeche(runtime, a.kopplung);
+        ohne_oberflaeche(runtime, a.kopplung, a.mit_iam);
         return Ok(());
     }
     let kopplung = a.kopplung;
@@ -210,7 +213,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             carbon_egui::install(&cc.egui_ctx);
             let (ui, events) = observe::UiSink::new(cc.egui_ctx.clone());
-            let backend = boot::start(&runtime, ui, true, kopplung);
+            let backend = boot::start(&runtime, ui, true, true, kopplung);
             Ok(Box::new(app::BenchApp::new(runtime, backend, events)))
         }),
     )

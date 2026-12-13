@@ -6,9 +6,11 @@
 //!   GET  /jwks
 //!   GET  /auth   — login form
 //!   POST /auth   — verify credentials, issue code, redirect
-//!   POST /token  — exchange code + verifier for an RS256 JWT, or
-//!                  client_credentials for the sync account (see sync.rs)
-//!   GET  /admin/realms/{realm}/users — user list for the sync account
+//!   POST /token  — exchange code + verifier for an RS256 JWT
+//!
+//! Benutzer an Anwendungen liefert die Bench per SCIM (scim.rs); der frühere
+//! Ausschnitt der Keycloak-Admin-API (client_credentials für waki-sync,
+//! /admin/realms/{realm}/users) ist seit 13.12.2026 weg.
 //!
 //! Authorization codes live in memory: they last at most code_ttl_sec,
 //! so a restart merely forces an in-flight login to start over — not
@@ -18,8 +20,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Form, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{Form, Query, State};
+use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -33,7 +35,6 @@ use super::jwt::{sign_token, TokenSubject};
 use super::keys::SigningKey;
 use super::pkce::verify_s256;
 use super::store;
-use super::sync::{self, SyncAccess};
 
 /// Shared server state. Held in an Arc so every handler task sees the
 /// same signing key, pool, and authorization-code map.
@@ -44,8 +45,6 @@ struct AppState {
     token_ttl_sec: u64,
     code_ttl_sec: u64,
     codes: Mutex<HashMap<String, PendingCode>>,
-    /// Dienstkonto für den Benutzer-Abgleich (None = abgeschaltet)
-    sync: Option<SyncAccess>,
 }
 
 /// One outstanding authorization code between /auth and /token.
@@ -66,7 +65,6 @@ pub async fn serve(
     issuer: String,
     token_ttl_sec: u64,
     code_ttl_sec: u64,
-    sync: Option<SyncAccess>,
 ) -> anyhow::Result<()> {
     let state = Arc::new(AppState {
         pool,
@@ -75,14 +73,12 @@ pub async fn serve(
         token_ttl_sec,
         code_ttl_sec,
         codes: Mutex::new(HashMap::new()),
-        sync,
     });
     let app = Router::new()
         .route("/.well-known/openid-configuration", get(discovery))
         .route("/jwks", get(jwks))
         .route("/auth", get(auth_form).post(auth_submit))
         .route("/token", post(token))
-        .route("/admin/realms/{realm}/users", get(admin_users))
         .with_state(state);
 
     let addr = format!("{host}:{port}");
@@ -107,7 +103,7 @@ async fn discovery(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
         "id_token_signing_alg_values_supported": ["RS256"],
         "scopes_supported": ["openid", "profile", "email"],
         "code_challenge_methods_supported": ["S256"],
-        "grant_types_supported": ["authorization_code", "client_credentials"],
+        "grant_types_supported": ["authorization_code"],
     }))
 }
 
@@ -210,41 +206,11 @@ struct TokenForm {
     code: String,
     #[serde(default)]
     code_verifier: String,
-    #[serde(default)]
-    client_id: String,
-    #[serde(default)]
-    client_secret: String,
 }
 
-/// Client-Zugang aus HTTP Basic (RFC 6749 2.3.1) oder dem Formular.
-fn client_auth(headers: &HeaderMap, f: &TokenForm) -> (String, String) {
-    let basic = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Basic "))
-        .and_then(|b| data_encoding::BASE64.decode(b.trim().as_bytes()).ok())
-        .and_then(|b| String::from_utf8(b).ok())
-        .and_then(|s| s.split_once(':').map(|(a, b)| (urldecode(a), urldecode(b))));
-    basic.unwrap_or_else(|| (f.client_id.clone(), f.client_secret.clone()))
-}
-
-async fn token(State(st): State<Arc<AppState>>, headers: HeaderMap, Form(f): Form<TokenForm>) -> Response {
-    if f.grant_type == "client_credentials" {
-        let Some(sync) = &st.sync else {
-            return err_json(StatusCode::BAD_REQUEST, "unsupported_grant_type", None);
-        };
-        let (id, secret) = client_auth(&headers, &f);
-        if !sync.check_client(&id, &secret) {
-            eprintln!("[bench/iam] client_credentials abgelehnt für {id:?}");
-            return err_json(StatusCode::UNAUTHORIZED, "invalid_client", None);
-        }
-        return Json(json!({
-            "access_token": sync.issue(),
-            "token_type": "Bearer",
-            "expires_in": sync::TOKEN_TTL_SEC,
-            "scope": sync::SCOPE,
-        }))
-        .into_response();
+async fn token(State(st): State<Arc<AppState>>, Form(f): Form<TokenForm>) -> Response {
+    if !f.grant_type.is_empty() && f.grant_type != "authorization_code" {
+        return err_json(StatusCode::BAD_REQUEST, "unsupported_grant_type", None);
     }
     if f.code.is_empty() || f.code_verifier.is_empty() {
         return err_json(StatusCode::BAD_REQUEST, "invalid_request", None);
@@ -276,65 +242,6 @@ async fn token(State(st): State<Arc<AppState>>, headers: HeaderMap, Form(f): For
             err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", None)
         }
     }
-}
-
-// ── Benutzerliste (Ausschnitt der Keycloak-Admin-API) ─────────────
-
-#[derive(Deserialize)]
-struct UsersQuery {
-    first: Option<usize>,
-    max: Option<usize>,
-    search: Option<String>,
-    email: Option<String>,
-}
-
-async fn admin_users(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(_realm): Path<String>,
-    Query(q): Query<UsersQuery>,
-) -> Response {
-    let ok = st.sync.as_ref().is_some_and(|s| {
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .is_some_and(|t| s.valid(t.trim()))
-    });
-    if !ok {
-        return err_json(StatusCode::UNAUTHORIZED, "unauthorized", None);
-    }
-    let users = match store::list_users(&st.pool).await {
-        Ok(u) => u,
-        Err(e) => {
-            eprintln!("[bench/iam] Benutzerliste: {e}");
-            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", None);
-        }
-    };
-    let search = q.search.map(|s| s.to_lowercase());
-    let email = q.email.map(|s| s.to_lowercase());
-    let out: Vec<serde_json::Value> = users
-        .into_iter()
-        .filter(|u| {
-            search.as_ref().is_none_or(|s| u.email.to_lowercase().contains(s) || u.username.to_lowercase().contains(s))
-        })
-        .filter(|u| email.as_ref().is_none_or(|e| u.email.to_lowercase() == *e))
-        .skip(q.first.unwrap_or(0))
-        .take(q.max.unwrap_or(100).min(1000))
-        // Keycloak-Form: username = Anmeldename (hier die E-Mail), Anzeigename
-        // steht bei uns als ganzer Name in firstName
-        .map(|u| {
-            json!({
-                "id": u.id.to_string(),
-                "username": u.email,
-                "email": u.email,
-                "firstName": u.username,
-                "lastName": "",
-                "enabled": true,
-            })
-        })
-        .collect();
-    Json(out).into_response()
 }
 
 // ── Login form ────────────────────────────────────
@@ -426,30 +333,6 @@ fn urlencode(s: &str) -> String {
         }
     }
     out
-}
-
-/// Percent-decoding for Basic credentials (RFC 6749 form-encodes them).
-fn urldecode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b'+' => out.push(b' '),
-            b'%' if i + 2 < b.len() => {
-                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or(""), 16) {
-                    Ok(v) => {
-                        out.push(v);
-                        i += 2;
-                    }
-                    Err(_) => out.push(b'%'),
-                }
-            }
-            c => out.push(c),
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Escapes the four HTML attribute-significant characters.

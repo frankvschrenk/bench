@@ -20,6 +20,8 @@ pub struct Ctx {
     pub memory: Result<Arc<oosmem::Memory>, String>,
     /// other benches that reported in (bench.instanzen.*)
     pub verbund: Arc<crate::verbund::Zentrale>,
+    /// IAM-Emulation (bench.iam.*: Benutzer, SCIM-Ziele)
+    pub iam: Arc<crate::iam::IamState>,
 }
 
 impl Ctx {

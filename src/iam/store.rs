@@ -27,15 +27,21 @@ pub struct IamUser {
     pub email: String,
     pub username: String,
     pub groups: Vec<String>,
+    /// false = gesperrt: keine Anmeldung; SCIM-Ziele bekommen active=false
+    pub active: bool,
 }
 
-/// Maps a row carrying (id, email, username, groups) to an IamUser.
+/// Spalten für row_to_user
+const COLS: &str = "id, email, username, groups, active";
+
+/// Maps a row carrying (id, email, username, groups, active) to an IamUser.
 fn row_to_user(row: &PgRow) -> Result<IamUser, sqlx::Error> {
     Ok(IamUser {
         id: row.try_get("id")?,
         email: row.try_get("email")?,
         username: row.try_get("username")?,
         groups: row.try_get("groups")?,
+        active: row.try_get("active")?,
     })
 }
 
@@ -47,13 +53,15 @@ pub async fn ensure_schema(pool: &PgPool) -> anyhow::Result<()> {
     )
     .execute(pool)
     .await?;
+    // Sperre (13.12.2026, SCIM active) – ältere Tabellen bekommen die Spalte nachgereicht
+    sqlx::query("ALTER TABLE iam.users ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true").execute(pool).await?;
     Ok(())
 }
 
 /// Returns the user when email + password match, else None. The hash
 /// never leaves this module.
 pub async fn verify_login(pool: &PgPool, email: &str, password: &str) -> anyhow::Result<Option<IamUser>> {
-    let row = sqlx::query("SELECT id, email, username, groups, password_hash FROM iam.users WHERE email = $1")
+    let row = sqlx::query(&format!("SELECT {COLS}, password_hash FROM iam.users WHERE email = $1"))
         .bind(email)
         .fetch_optional(pool)
         .await?;
@@ -62,12 +70,17 @@ pub async fn verify_login(pool: &PgPool, email: &str, password: &str) -> anyhow:
     if !verify_password(password, &hash) {
         return Ok(None);
     }
-    Ok(Some(row_to_user(&row)?))
+    let user = row_to_user(&row)?;
+    if !user.active {
+        eprintln!("[bench/iam] Anmeldung abgelehnt: {} ist gesperrt", user.email);
+        return Ok(None);
+    }
+    Ok(Some(user))
 }
 
 /// Returns every user (no hashes) for the oosd admin panel.
 pub async fn list_users(pool: &PgPool) -> anyhow::Result<Vec<IamUser>> {
-    let rows = sqlx::query("SELECT id, email, username, groups FROM iam.users ORDER BY id")
+    let rows = sqlx::query(&format!("SELECT {COLS} FROM iam.users ORDER BY id"))
         .fetch_all(pool)
         .await?;
     let users = rows.iter().map(row_to_user).collect::<Result<Vec<_>, _>>()?;
@@ -83,10 +96,9 @@ pub async fn create_user(
     groups: &[String],
 ) -> anyhow::Result<IamUser> {
     let hash = hash_password(password)?;
-    let row = sqlx::query(
-        "INSERT INTO iam.users (email, username, password_hash, groups) \
-         VALUES ($1, $2, $3, $4) RETURNING id, email, username, groups",
-    )
+    let row = sqlx::query(&format!(
+        "INSERT INTO iam.users (email, username, password_hash, groups) VALUES ($1, $2, $3, $4) RETURNING {COLS}"
+    ))
     .bind(email)
     .bind(username)
     .bind(hash)
@@ -104,7 +116,7 @@ pub async fn update_user(pool: &PgPool, id: i32, email: &str, username: &str) ->
     if email.is_empty() {
         anyhow::bail!("email must not be empty");
     }
-    let row = sqlx::query("UPDATE iam.users SET email = $1, username = $2 WHERE id = $3 RETURNING id, email, username, groups")
+    let row = sqlx::query(&format!("UPDATE iam.users SET email = $1, username = $2 WHERE id = $3 RETURNING {COLS}"))
         .bind(email)
         .bind(username)
         .bind(id)
@@ -127,6 +139,15 @@ pub async fn set_groups(pool: &PgPool, id: i32, groups: &[String]) -> anyhow::Re
         .bind(id)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// Sperren (false) oder entsperren (true).
+pub async fn set_active(pool: &PgPool, id: i32, active: bool) -> anyhow::Result<()> {
+    let n = sqlx::query("UPDATE iam.users SET active = $1 WHERE id = $2").bind(active).bind(id).execute(pool).await?.rows_affected();
+    if n == 0 {
+        anyhow::bail!("user {id} not found");
+    }
     Ok(())
 }
 

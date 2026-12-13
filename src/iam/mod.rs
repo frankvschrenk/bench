@@ -12,6 +12,10 @@
 // Benutzer liegen in Postgres (Schema iam in der App-DB aus Settings →
 // Database), der Signierschlüssel im Datenordner der Bench.
 //
+// Benutzer an Anwendungen liefern: SCIM 2.0 (scim.rs) an beliebig viele Ziele, wie Entra ID beim
+// Kunden – seit 13.12.2026 statt des Keycloak-Admin-Ausschnitts (Dienstkonto waki-sync), den
+// ephemerline bis dahin abfragte.
+//
 // Die Bench-Oberfläche (Users) spricht über die Funktionen unten direkt
 // mit dem Store. Die NATS-Verwaltung (oos.cmd.oosiam.*) und der KV-Eintrag
 // oos-iam/user sind seit 14.11.2026 weg – außer der Bench nutzte sie niemand.
@@ -20,8 +24,8 @@ mod jwt;
 mod keys;
 mod pkce;
 mod server;
+pub mod scim;
 pub mod store;
-mod sync;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -46,6 +50,8 @@ pub struct IamState {
     pool: RwLock<Option<PgPool>>,
     status: RwLock<String>,
     issuer: RwLock<String>,
+    /// SCIM-Ziele (None, solange der IdP nicht läuft)
+    scim: RwLock<Option<Arc<scim::Lieferung>>>,
 }
 
 /// Issuer aus den Einstellungen (ohne abschließenden Schrägstrich), leer = localhost.
@@ -133,22 +139,17 @@ pub async fn start(settings: BenchSettings, key_path: PathBuf, state: Arc<IamSta
     *state.issuer.write().await = issuer.clone();
     *state.pool.write().await = Some(pool.clone());
 
-    // Dienstkonto für den Benutzer-Abgleich (waki & Co.), Geheimnis neben dem Schlüssel
+    // SCIM-Ziele neben dem Schlüssel; liefert gleich beim Start
     let data_dir = key_path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let sync_access = match sync::SyncAccess::load_or_create(&data_dir.join("iam-waki-sync.secret")) {
-        Ok(s) => Some(s),
-        Err(e) => {
-            eprintln!("[bench/iam] Dienstkonto {}: {e} – Abgleich aus", sync::CLIENT);
-            None
-        }
-    };
-    sync::set_hooks_file(data_dir.join("iam-hooks.txt"));
+    let lieferung = scim::Lieferung::laden(data_dir.join("scim-ziele.json"));
+    lieferung.clone().starten(pool.clone());
+    *state.scim.write().await = Some(lieferung);
 
     // HTTP (OAuth2 + PKCE)
     {
         let (pool, state, issuer) = (pool.clone(), state.clone(), issuer.clone());
         tokio::spawn(async move {
-            if let Err(e) = server::serve(bind.into(), port, pool, key, issuer, TOKEN_TTL_SEC, CODE_TTL_SEC, sync_access).await {
+            if let Err(e) = server::serve(bind.into(), port, pool, key, issuer, TOKEN_TTL_SEC, CODE_TTL_SEC).await {
                 let msg = format!("HTTP {bind}:{port} fehlgeschlagen (läuft noch ein alter oosiam?): {e}");
                 eprintln!("[bench/iam] {msg}");
                 *state.status.write().await = format!("gestört – {msg}");
@@ -181,6 +182,18 @@ fn err(e: anyhow::Error) -> String {
     e.to_string()
 }
 
+/// Benutzer geändert: SCIM-Ziele gleich beliefern
+async fn geaendert(state: &IamState) {
+    if let Some(l) = state.scim.read().await.as_ref() {
+        l.anstossen();
+    }
+}
+
+async fn lieferung(state: &IamState) -> Result<Arc<scim::Lieferung>, String> {
+    pool(state).await?;
+    state.scim.read().await.clone().ok_or_else(|| "SCIM-Ziele nicht geladen".to_string())
+}
+
 pub async fn iam_info(state: &IamState) -> IamInfo {
     IamInfo {
         issuer: state.issuer.read().await.clone(),
@@ -201,20 +214,19 @@ pub async fn iam_create(
     groups: Vec<String>,
 ) -> Result<store::IamUser, String> {
     let u = store::create_user(&pool(state).await?, &email, &username, &password, &groups).await.map_err(err)?;
-    sync::changed();
+    geaendert(state).await;
     Ok(u)
 }
 
 pub async fn iam_update(state: &IamState, id: i32, email: String, username: String) -> Result<store::IamUser, String> {
     let u = store::update_user(&pool(state).await?, id, &email, &username).await.map_err(err)?;
-    sync::changed();
+    geaendert(state).await;
     Ok(u)
 }
 
 pub async fn iam_set_groups(state: &IamState, id: i32, groups: Vec<String>) -> Result<(), String> {
-    store::set_groups(&pool(state).await?, id, &groups).await.map_err(err)?;
-    sync::changed();
-    Ok(())
+    // Gruppen gehen nicht per SCIM (D-086: nur Benutzer) – nur im Token
+    store::set_groups(&pool(state).await?, id, &groups).await.map_err(err)
 }
 
 pub async fn iam_set_password(state: &IamState, id: i32, password: String) -> Result<(), String> {
@@ -223,8 +235,50 @@ pub async fn iam_set_password(state: &IamState, id: i32, password: String) -> Re
 
 pub async fn iam_delete(state: &IamState, id: i32) -> Result<(), String> {
     store::delete_user(&pool(state).await?, id).await.map_err(err)?;
-    sync::changed();
+    geaendert(state).await;
     Ok(())
+}
+
+/// Sperren (false) / entsperren (true); SCIM-Ziele erfahren es sofort (active)
+pub async fn iam_set_active(state: &IamState, id: i32, active: bool) -> Result<(), String> {
+    store::set_active(&pool(state).await?, id, active).await.map_err(err)?;
+    geaendert(state).await;
+    Ok(())
+}
+
+/// Benutzer zur E-Mail (ohne Groß/klein)
+pub async fn iam_find(state: &IamState, email: &str) -> Result<store::IamUser, String> {
+    let want = email.trim();
+    iam_list(state)
+        .await?
+        .into_iter()
+        .find(|u| u.email.eq_ignore_ascii_case(want))
+        .ok_or_else(|| format!("kein Benutzer „{want}“"))
+}
+
+// ── SCIM-Ziele ───────────────────────────────────────────────────────
+
+pub async fn scim_list(state: &IamState) -> Result<Vec<scim::ZielInfo>, String> {
+    Ok(lieferung(state).await?.liste())
+}
+
+/// Ziel anlegen/ändern; ohne Token bleibt das bisherige
+pub async fn scim_set(state: &IamState, name: String, url: String, token: Option<String>) -> Result<&'static str, String> {
+    lieferung(state).await?.setzen(&name, &url, token.as_deref())
+}
+
+pub async fn scim_remove(state: &IamState, name: String) -> Result<(), String> {
+    lieferung(state).await?.entfernen(&name)
+}
+
+pub async fn scim_test(state: &IamState, name: String) -> Result<String, String> {
+    lieferung(state).await?.testen(&name).await
+}
+
+/// Abgleich jetzt (alle Ziele oder eins)
+pub async fn scim_sync(state: &IamState, name: Option<String>) -> Result<Vec<scim::ZielInfo>, String> {
+    let l = lieferung(state).await?;
+    l.lauf(&pool(state).await?, name.as_deref()).await
 }
 
 #[cfg(test)]

@@ -2,8 +2,8 @@
 
 Desktop-App, die Claude Werkzeuge gibt: Dateien, Suche, exec, git, Postgres,
 Handbuch/Tasks und das Projektgedächtnis (oosmem). Claude spricht sie über
-**MCP** an. Nebenbei bringt sie einen Dev-IdP (OAuth2/PKCE) und einen
-OTLP-Log-Empfänger mit. Die Oberfläche zeigt Tool-Aufrufe, Logs, die
+**MCP** an. Nebenbei bringt sie einen Dev-IdP (OAuth2/PKCE, liefert seine
+Benutzer per SCIM 2.0 an Anwendungen) und einen OTLP-Log-Empfänger mit. Die Oberfläche zeigt Tool-Aufrufe, Logs, die
 IdP-Benutzer und die Einstellungen.
 
 Portierung der Tauri-Bench aus `onisin/apps/bench` nach **egui 0.37** mit den
@@ -108,6 +108,36 @@ Rust ≥ 1.95. Unter Linux braucht eframe die Pakete `libxkbcommon-dev
 libwayland-dev libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev
 libxi-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev`.
 
+## IAM-Emulation: Anmeldung und SCIM (seit 13.12.2026)
+
+Der Dev-IdP (`src/iam/`, Issuer `http://localhost:5556`, Benutzer in Postgres `iam.users`) spielt
+für die Entwicklung das IAM einer Firma:
+
+- **Anmeldung:** OIDC Authorization Code + PKCE, RS256, JWKS (`/.well-known/openid-configuration`,
+  `/auth`, `/token`, `/jwks`). Gesperrte Benutzer melden sich nicht an.
+- **Benutzer liefern:** per **SCIM 2.0** an beliebig viele Ziele – wie Entra ID beim Kunden
+  (ephemerline D-086: `<server>/scim/v2`). Sofort nach jeder Änderung (anlegen, ändern, sperren,
+  entsperren, löschen), beim Start und alle 10 Minuten. Ein Lauf ist ein Abgleich: je Benutzer
+  `GET /Users?filter=userName eq "…"` (sonst über `externalId eq "bench:<id>"` – geänderte E-Mail =
+  Umbenennen), dann `POST`, `PUT` oder nur `PATCH active`; danach `GET ?filter=externalId sw "bench:"`
+  und `DELETE` für alle, die es hier nicht mehr gibt. Personen ohne `bench:`-externalId fasst die
+  Bench nicht an. Gruppen gehen nicht mit (nur im Token). Fehler stehen je Ziel im Status; nächster
+  Versuch nach 30 s, 1, 2, 4 … höchstens 15 Minuten oder mit der nächsten Änderung.
+- **Ziele** in `iam/scim-ziele.json` im Datenordner (nur für den Besitzer lesbar, mit Token). Das
+  Token geht nie ins Log, ins Fenster oder in eine Antwort.
+- **Oberfläche:** Benutzer › Ansicht „SCIM-Ziele“ (hinzufügen, Token einfügen, testen, Abgleich
+  jetzt, Status je Ziel); beim Benutzer „Sperren“/„Entsperren“.
+- **Ohne Klicken (MCP):** `bench.iam.user_list|user_create|user_update|user_set_active|user_delete`,
+  `bench.iam.scim_target_set {name, url, token}`, `scim_target_list`, `scim_target_remove {name}`,
+  `scim_target_test {name}`, `scim_sync {name?}`. ephemerline richtet das mit
+  `tools/scim_bench.sh <server-url> <person>` in einem Schritt ein.
+- Den früheren Ausschnitt der Keycloak-Admin-API (Dienstkonto `waki-sync` per `client_credentials`,
+  `/admin/realms/{realm}/users`, Anstoß-Datei `iam-hooks.txt`) gibt es nicht mehr; alte Dateien
+  `iam/iam-waki-sync.secret` und `iam/iam-hooks.txt` im Datenordner können weg.
+- Zweite Instanz für Tests: `BENCH_DATA_DIR=… bench --ohne-oberflaeche --mit-iam --port 4340` mit
+  eigener `settings.json` (`iamIssuer` mit anderem Port, `appDatabase` einer eigenen Datenbank,
+  eigenes `memoryDir`).
+
 ## Daten und Einstellungen
 
 Alles liegt im Datenordner `com.onisin.bench` – derselbe Ordner wie bei der
@@ -121,7 +151,7 @@ Tauri-Bench, eine vorhandene Installation wird also übernommen:
 
 Darin `settings.json` (Format von tauri-plugin-store: `{"settings": {...}}`),
 `events.db` (SQLite-Protokoll aller Aufrufe), `api-token` und `iam/`
-(Signierschlüssel).
+(Signierschlüssel, SCIM-Ziele).
 
 Umgebungsvariablen:
 
@@ -130,6 +160,7 @@ Umgebungsvariablen:
   und `memoryDir`).
 - `BENCH_PAGE=<n>` – Startseite (0 Tool-Aufrufe, 1 Logs, 2 Benutzer,
   3 Allgemein, 4 Datenbank, 5 Schnittstelle, 6 Freigegebene Ordner).
+- `BENCH_ANSICHT=scim` – auf der Seite Benutzer gleich die SCIM-Ziele zeigen.
 - `BENCH_SHOT=<datei.png>` – Bildschirmfoto nach `BENCH_SHOT_DELAY` Sekunden
   (Std. 1) speichern und beenden.
 
@@ -142,7 +173,8 @@ Umgebungsvariablen:
   Übernahme gespeicherter Einstellungen, OTLP-Empfänger.
 - `src/dispatcher.rs`, `src/tools/` – die `bench.*`-Handler (aus der
   Tauri-Bench übernommen, `exec`/`fs` zusätzlich für Windows).
-- `src/iam/` – Dev-IdP.
+- `src/iam/` – Dev-IdP (IAM-Emulation): `server.rs` OIDC, `store.rs` Benutzer, `scim.rs`
+  SCIM-Lieferung; `src/tools/iam.rs` die Operationen `bench.iam.*`.
 - `src/app/` – Oberfläche mit carbon-egui: Header + SideNav, `DataTable` für
   Tool-Aufrufe und Logs, Formulare für die Einstellungen, Benutzerverwaltung.
 

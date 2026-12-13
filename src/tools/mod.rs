@@ -15,6 +15,7 @@ pub mod exec;
 pub mod fs;
 pub mod git;
 pub mod handbook;
+pub mod iam;
 pub mod instanzen;
 pub mod memory;
 pub mod ocr;
@@ -38,6 +39,7 @@ pub async fn route(subject: &str, args: Value, ctx: &Ctx) -> Option<Result<Value
         "context" => handbook::handle_context(op, args, ctx).await,
         "pg" => pg::handle(op, args, ctx).await,
         "instanzen" => instanzen::handle(op, args, ctx).await,
+        "iam" => iam::handle(op, args, ctx).await,
         _ => None,
     }
 }

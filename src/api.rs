@@ -50,6 +50,7 @@ pub struct Api {
     token: String,
     /// other benches that reported in (verbund.rs)
     pub verbund: Arc<crate::verbund::Zentrale>,
+    iam: Arc<crate::iam::IamState>,
 }
 
 impl Api {
@@ -61,8 +62,9 @@ impl Api {
         event_log: Arc<EventLog>,
         token: String,
         verbund: Arc<crate::verbund::Zentrale>,
+        iam: Arc<crate::iam::IamState>,
     ) -> Arc<Self> {
-        let ctx = build_ctx(snapshot, &settings, &memory, &verbund);
+        let ctx = build_ctx(snapshot, &settings, &memory, &verbund, &iam);
         Arc::new(Self {
             ctx: RwLock::new(ctx),
             instance: RwLock::new(snapshot.instance_name.clone()),
@@ -72,12 +74,13 @@ impl Api {
             event_log,
             token,
             verbund,
+            iam,
         })
     }
 
     /// Apply saved settings (allowed roots, instance name).
     pub async fn reload(&self, s: &BenchSettings) {
-        *self.ctx.write().await = build_ctx(s, &self.settings, &self.memory, &self.verbund);
+        *self.ctx.write().await = build_ctx(s, &self.settings, &self.memory, &self.verbund, &self.iam);
         *self.instance.write().await = s.instance_name.clone();
     }
 
@@ -93,6 +96,7 @@ fn build_ctx(
     settings: &Arc<RwLock<BenchSettings>>,
     memory: &Result<Arc<oosmem::Memory>, String>,
     verbund: &Arc<crate::verbund::Zentrale>,
+    iam: &Arc<crate::iam::IamState>,
 ) -> Arc<Ctx> {
     let root_paths: Vec<String> = s.roots.iter().map(|r| r.path.clone()).collect();
     Arc::new(Ctx {
@@ -100,6 +104,7 @@ fn build_ctx(
         settings: settings.clone(),
         memory: memory.clone(),
         verbund: verbund.clone(),
+        iam: iam.clone(),
     })
 }
 
