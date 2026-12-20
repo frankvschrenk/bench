@@ -45,7 +45,9 @@ Project knowledge lives in oosmem, not in CLAUDE.md files. Before working in a r
 the conversation was summarized, call send_message bench.context.brief {repo: <path>}: it returns the repo \
 handbook (current facts: map, build, quirks, conventions, open threads) and the active tasks with their latest \
 notes. Keep it true: when something lasting changes, replace the entry with bench.handbook.set; log progress \
-with bench.task.note.";
+with bench.task.note.\n\
+Several agents work in parallel. The brief's gerade_aktiv shows who works where; before you change code, report \
+in with bench.tafel.melden {ordner: <your worktree>, was: <one sentence>} and heed tafel_hinweis in replies.";
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SetTargetArgs {

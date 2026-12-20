@@ -82,6 +82,8 @@ pub fn start(runtime: &Runtime, ui: UiSink, fenster: bool, mit_iam: bool, kopplu
 
     // Other benches report in here (verbund.rs); pairings in instanzen.json.
     let verbund = crate::verbund::Zentrale::new(data_dir.join("instanzen.json"), ui.clone());
+    // Wer macht was (bench.tafel.*): Meldungen überstehen einen Neustart
+    crate::tools::tafel::init(data_dir.join("tafel.json"));
 
     // Local SQLite audit log, then OTLP and the tool interface.
     let db_path = data_dir.join("events.db");

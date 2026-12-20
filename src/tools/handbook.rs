@@ -108,7 +108,7 @@ pub(crate) fn normalize_repo(repo: &str) -> String {
 /// Ein git-Worktree (`git worktree add …`) hat statt eines `.git`-Ordners eine `.git`-Datei mit
 /// `gitdir: <haupt-repo>/.git/worktrees/<name>` – Handbuch und Tasks gehören zum Haupt-Repo
 /// (Agenten arbeiten in Worktrees und bekamen sonst ein leeres context.brief).
-fn main_repo_of_worktree(path: &str) -> Option<String> {
+pub(crate) fn main_repo_of_worktree(path: &str) -> Option<String> {
     let text = std::fs::read_to_string(std::path::Path::new(path).join(".git")).ok()?;
     let gitdir = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
     let (main, _) = gitdir.split_once("/.git/worktrees/")?;
@@ -350,6 +350,12 @@ fn cut(s: &str, n: usize) -> String {
     }
 }
 
+const TAFEL_HINT: &str = "gerade_aktiv = who else works in this repo right now: agents that reported in (bench.tafel), \
+folders written to without a report, and every git worktree with its uncommitted files. Several agents work in \
+parallel: before you change code, report in with bench.tafel.melden {ordner: <your worktree>, was: <one sentence>} \
+(one worktree per agent; after a summary report again with the same name). Writes into files another agent is \
+changing come back with tafel_hinweis – read it before going on.";
+
 async fn brief(args: Value, ctx: &Ctx) -> Result<Value, ToolError> {
     let a: RepoArgs = serde_json::from_value(args)?;
     let repo = normalize_repo(&a.repo);
@@ -367,8 +373,12 @@ async fn brief(args: Value, ctx: &Ctx) -> Result<Value, ToolError> {
         Err(e) => json!({ "error": e.to_string() }),
     };
     let empty = global.is_empty() && handbook.is_empty() && tasks.as_array().is_some_and(|t| t.is_empty());
+    // wer gerade in diesem Repo arbeitet (bench.tafel, Frank 20.12.2026)
+    let gerade_aktiv = crate::tools::tafel::fuer_brief(&repo).await;
     Ok(json!({
         "repo": repo,
+        "gerade_aktiv": gerade_aktiv,
+        "gerade_aktiv_hint": TAFEL_HINT,
         "global": global,
         "handbook": handbook,
         "active_tasks": tasks,

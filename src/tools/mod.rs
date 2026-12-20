@@ -22,6 +22,7 @@ pub mod ocr;
 pub mod patch;
 pub mod pg;
 pub mod search;
+pub mod tafel;
 pub mod task;
 
 pub async fn route(subject: &str, args: Value, ctx: &Ctx) -> Option<Result<Value, ToolError>> {
@@ -40,6 +41,7 @@ pub async fn route(subject: &str, args: Value, ctx: &Ctx) -> Option<Result<Value
         "pg" => pg::handle(op, args, ctx).await,
         "instanzen" => instanzen::handle(op, args, ctx).await,
         "iam" => iam::handle(op, args, ctx).await,
+        "tafel" => tafel::handle(op, args, ctx).await,
         _ => None,
     }
 }

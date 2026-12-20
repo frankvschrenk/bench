@@ -53,11 +53,11 @@ pub async fn call(subject: &str, args: Value, ctx: &Ctx, ui: &UiSink, event_log:
     // Render the reply: pretty JSON on success (matching the Bun jsonResult
     // 2-space output), compact {"error": ...} on failure.
     let (reply_text, status, error_msg): (String, &str, Option<String>) = match result {
-        Ok(value) => (
-            serde_json::to_string_pretty(&value).unwrap_or_else(|err| err_json(&err.to_string())),
-            "ok",
-            None,
-        ),
+        Ok(value) => {
+            // Wer macht was: Meldungen frisch halten, Schreibzugriffe vermerken, ggf. tafel_hinweis
+            let value = crate::tools::tafel::nach_aufruf(subject, &args_for_event, value).await;
+            (serde_json::to_string_pretty(&value).unwrap_or_else(|err| err_json(&err.to_string())), "ok", None)
+        }
         Err(err) => {
             let message = err.to_string();
             (err_json(&message), "error", Some(message))

@@ -1,7 +1,17 @@
 # Denkpapier: Wer macht was – Agenten sehen einander
 
 Stand 20.12.2026 · Anlass: Frank lässt mehrere Agenten parallel an ephemerline arbeiten (Infrastruktur, UI,
-Betriebshandbuch) · **nicht gebaut** – Vorschlag
+Betriebshandbuch) · **gebaut 20.12.2026** (Bench 0.13.0, `src/tools/tafel.rs`, README „Wer macht was“).
+Frank 20.12.: Namen egal, keine Liste im Fenster („nicht die Muße“), Ablauf schwer zu sagen – Agenten
+arbeiten manchmal länger, meist aber nicht am Code.
+
+Abweichungen vom Entwurf:
+- **Keine Sitzungskennung.** Claude Desktop startet bench-mcp einmal für alle Chats, eine Kennung je
+  Prozess unterscheidet die Agenten also nicht. Stattdessen ist der **Worktree** die Kennung: Aufrufe mit
+  Pfaden darin gehören zur Meldung dieses Ordners. Deshalb ist „ein Worktree je Agent“ Pflicht.
+- **Ablauf 120 statt 30 Minuten** (`BENCH_TAFEL_ABLAUF_MIN`): was uncommittet ist, zeigt Git unabhängig davon.
+- **Bereiche** als Pfadanfänge (`app/verwalten/**`); Überschneidungen werden schon beim Melden gemeldet.
+- Keine Liste im Bench-Fenster.
 
 ## Franks Worte
 

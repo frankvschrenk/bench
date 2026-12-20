@@ -66,6 +66,29 @@ sie aus.
 - **Ansprechen:** `send_message` mit `target: "<name>"`; `bench.instanzen.liste`
   zeigt, wer verbunden ist.
 
+## Wer macht was – Agenten sehen einander (seit 20.12.2026)
+
+Arbeiten mehrere Agenten parallel, zeigt die Bench, wer wo woran arbeitet
+(Denkpapier `docs/DENKPAPIER-wer-macht-was.md`). Keine Sperren, kein
+Koordinator – nur eine Tafel aus drei Quellen:
+
+1. **Meldung:** `bench.tafel.melden {ordner, was, bereiche?}` – ein Satz, in
+   welchem Worktree der Agent woran arbeitet. Regel: ein Worktree je Agent.
+2. **Aufrufe:** jeder bench-Aufruf mit einem Pfad in diesem Worktree hält die
+   Meldung frisch (nach 120 min ohne Aufruf fällt sie weg,
+   `BENCH_TAFEL_ABLAUF_MIN`); was `fs.write/edit/…` und `patch` schreiben, wird je
+   Datei vermerkt – auch in Ordnern ohne Meldung. Eine Sitzungskennung gibt es
+   nicht (Claude Desktop teilt einen bench-mcp über alle Chats), der Ordner ist
+   die Kennung.
+3. **Git:** alle Worktrees des Repos mit Zweig, uncommitteten Dateien und
+   Commits, die noch nicht in main sind – sieht auch Agenten ohne Bench.
+
+`bench.context.brief` zeigt das unter `gerade_aktiv`, `bench.tafel.zeigen`
+jederzeit. Schreibt ein Agent in eine Datei, die gerade ein anderer ändert (oder
+die in dessen Bereich liegt, oder die in einem anderen Worktree uncommittet ist),
+bekommt die Antwort `tafel_hinweis`. Die Tafel liegt im Speicher, gesichert in
+`tafel.json` im Datenordner – nicht im Gedächtnis.
+
 ## Workspace
 
 | Crate | Aufgabe | Lizenz |
@@ -172,7 +195,9 @@ Umgebungsvariablen:
 - `src/observe.rs` – Brücke zum Fenster (`UiSink`, Kanal + `request_repaint`),
   Übernahme gespeicherter Einstellungen, OTLP-Empfänger.
 - `src/dispatcher.rs`, `src/tools/` – die `bench.*`-Handler (aus der
-  Tauri-Bench übernommen, `exec`/`fs` zusätzlich für Windows).
+  Tauri-Bench übernommen, `exec`/`fs` zusätzlich für Windows);
+  `src/tools/tafel.rs` – wer macht was (wird nach jedem Aufruf vom Dispatcher
+  gefüttert).
 - `src/iam/` – Dev-IdP (IAM-Emulation): `server.rs` OIDC, `store.rs` Benutzer, `scim.rs`
   SCIM-Lieferung; `src/tools/iam.rs` die Operationen `bench.iam.*`.
 - `src/app/` – Oberfläche mit carbon-egui: Header + SideNav, `DataTable` für
