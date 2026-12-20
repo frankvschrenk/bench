@@ -1,7 +1,9 @@
 # Denkpapier: Signale – Agenten verständigen sich untereinander
 
 Stand 20.12.2026 · Anlass: die Tafel (Bench 0.13.0, `DENKPAPIER-wer-macht-was.md`) zeigt, wer wo arbeitet –
-sagen können sich die Agenten aber nichts · **nicht gebaut** – Vorschlag
+sagen können sich die Agenten aber nichts · **nicht gebaut** – Vorschlag. Frank 20.12. 12:57: „So etwas habe
+ich gemeint“ – jetzt nicht bauen; vorher genauer anschauen, wie Agenten in Claude arbeiten (Züge, Unteragenten,
+geplante Aufgaben, Nachrichten an eine laufende Sitzung).
 
 ## Franks Worte
 
