@@ -1,6 +1,6 @@
 # Denkpapier: Wer macht was – Agenten sehen einander
 
-Stand 20.12.2026 · Anlass: Frank lässt mehrere Agenten parallel an ephemerline arbeiten (Infrastruktur, UI,
+Stand 20.12.2026 · Anlass: Frank lässt mehrere Agenten parallel an onisin arbeiten (Infrastruktur, UI,
 Betriebshandbuch) · **gebaut 20.12.2026** (Bench 0.13.0, `src/tools/tafel.rs`, README „Wer macht was“).
 Frank 20.12.: Namen egal, keine Liste im Fenster („nicht die Muße“), Ablauf schwer zu sagen – Agenten
 arbeiten manchmal länger, meist aber nicht am Code.
@@ -59,7 +59,7 @@ Sitzung lebt. `bench.tafel.abmelden` am Ende; vergisst der Agent es, läuft die 
 
 Schreibt ein Agent in eine Datei, die eine andere lebende Sitzung in den letzten 30 Minuten geändert hat
 oder die in einem anderen Worktree uncommittet ist, bekommt die Antwort ein Feld `hinweis`
-(„Achtung: Sitzung ›UI‹ ändert seit 11:40 auch app/verwalten/src/admin.rs, Worktree ephemerline-ui“).
+(„Achtung: Sitzung ›UI‹ ändert seit 11:40 auch app/verwalten/src/admin.rs, Worktree onisin-ui“).
 Keine Sperren: Sperren, die hängen bleiben, sind schlimmer als ein Hinweis.
 
 ## Was nicht

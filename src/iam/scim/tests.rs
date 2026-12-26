@@ -1,5 +1,5 @@
 //! SCIM-Client gegen einen kleinen SCIM-Server im Test (axum, im Speicher): genau die Teile, die
-//! ephemerline (src/scim.rs) auch kann – Filter eq/sw, POST/PUT/PATCH active/DELETE, 401 ohne Token.
+//! onisin (src/scim.rs) auch kann – Filter eq/sw, POST/PUT/PATCH active/DELETE, 401 ohne Token.
 
 use super::*;
 use axum::extract::{Path as AxPath, Query, State};

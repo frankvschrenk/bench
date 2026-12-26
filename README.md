@@ -139,7 +139,7 @@ für die Entwicklung das IAM einer Firma:
 - **Anmeldung:** OIDC Authorization Code + PKCE, RS256, JWKS (`/.well-known/openid-configuration`,
   `/auth`, `/token`, `/jwks`). Gesperrte Benutzer melden sich nicht an.
 - **Benutzer liefern:** per **SCIM 2.0** an beliebig viele Ziele – wie Entra ID beim Kunden
-  (ephemerline D-086: `<server>/scim/v2`). Sofort nach jeder Änderung (anlegen, ändern, sperren,
+  (onisin D-086: `<server>/scim/v2`). Sofort nach jeder Änderung (anlegen, ändern, sperren,
   entsperren, löschen), beim Start und alle 10 Minuten. Ein Lauf ist ein Abgleich: je Benutzer
   `GET /Users?filter=userName eq "…"` (sonst über `externalId eq "bench:<id>"` – geänderte E-Mail =
   Umbenennen), dann `POST`, `PUT` oder nur `PATCH active`; danach `GET ?filter=externalId sw "bench:"`
@@ -152,7 +152,7 @@ für die Entwicklung das IAM einer Firma:
   jetzt, Status je Ziel); beim Benutzer „Sperren“/„Entsperren“.
 - **Ohne Klicken (MCP):** `bench.iam.user_list|user_create|user_update|user_set_active|user_delete`,
   `bench.iam.scim_target_set {name, url, token}`, `scim_target_list`, `scim_target_remove {name}`,
-  `scim_target_test {name}`, `scim_sync {name?}`. ephemerline richtet das mit
+  `scim_target_test {name}`, `scim_sync {name?}`. onisin richtet das mit
   `tools/scim_bench.sh <server-url> <person>` in einem Schritt ein.
 - Den früheren Ausschnitt der Keycloak-Admin-API (Dienstkonto `waki-sync` per `client_credentials`,
   `/admin/realms/{realm}/users`, Anstoß-Datei `iam-hooks.txt`) gibt es nicht mehr; alte Dateien

@@ -56,7 +56,7 @@ Die Richtung wieder umdrehen, ohne NATS zurückzuholen:
 
 ## Nachtrag 28.11.2026: Bench auf den Google-Servern (Frank: „würde die Bench auf den Servern helfen?“)
 
-Anlass: Google-Test des ephemerline-Verbunds (P-047). Alles lief per SSH vom Mac über den Hotspot:
+Anlass: Google-Test des onisin-Verbunds (P-047). Alles lief per SSH vom Mac über den Hotspot:
 ein SSH-Aufruf je Schritt, verlorene Verbindungsaufbauten (Bau abgebrochen, Ausgabe weg; Anhalte-Probe
 unvollständig; `git fetch` gescheitert), `bench.exec.exec` bricht nach ~140 s ab, Anführungszeichen
 über SSH, `pkill -f` trifft die eigene Shell, Messungen mit der Laufzeit des Hotspots.

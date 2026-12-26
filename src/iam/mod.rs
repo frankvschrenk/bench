@@ -14,7 +14,7 @@
 //
 // Benutzer an Anwendungen liefern: SCIM 2.0 (scim.rs) an beliebig viele Ziele, wie Entra ID beim
 // Kunden – seit 13.12.2026 statt des Keycloak-Admin-Ausschnitts (Dienstkonto waki-sync), den
-// ephemerline bis dahin abfragte.
+// onisin bis dahin abfragte.
 //
 // Die Bench-Oberfläche (Users) spricht über die Funktionen unten direkt
 // mit dem Store. Die NATS-Verwaltung (oos.cmd.oosiam.*) und der KV-Eintrag

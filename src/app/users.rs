@@ -303,7 +303,7 @@ impl UsersView {
                 ui.add(
                     TextInput::new(&mut self.email)
                         .label("E-Mail")
-                        .helper_text("Anmeldename – Apps wie ephemerline nutzen ihn als Benutzerschlüssel"),
+                        .helper_text("Anmeldename – Apps wie onisin nutzen ihn als Benutzerschlüssel"),
                 )
             });
             form.full(|ui| ui.add(TextInput::new(&mut self.username).label("Benutzername").helper_text("Anzeigename im Token")));
@@ -457,7 +457,7 @@ impl UsersView {
             ui.add_space(16.0);
         }
         if self.ziele.is_empty() && self.ziele_fehler.is_none() {
-            ui.label(style::helper("Noch kein Ziel. ephemerline: per MCP scim_token_create ein Token holen (oder tools/scim_bench.sh), dann unten eintragen."));
+            ui.label(style::helper("Noch kein Ziel. onisin: per MCP scim_token_create ein Token holen (oder tools/scim_bench.sh), dann unten eintragen."));
             ui.add_space(16.0);
         }
         for z in self.ziele.clone() {
@@ -528,11 +528,11 @@ impl UsersView {
                     TextInput::new(&mut self.z_url)
                         .label("Basis-URL")
                         .placeholder("http://127.0.0.1:3020/scim/v2")
-                        .helper_text("SCIM-Endpunkt der Anwendung (ephemerline: <Server>/scim/v2)"),
+                        .helper_text("SCIM-Endpunkt der Anwendung (onisin: <Server>/scim/v2)"),
                 )
             });
             form.full(|ui| {
-                let hilfe = if vorhanden { "Leer lassen = bisheriges Token behalten" } else { "Bearer-Token (ephemerline: MCP scim_token_create) – wird nur im Datenordner gespeichert" };
+                let hilfe = if vorhanden { "Leer lassen = bisheriges Token behalten" } else { "Bearer-Token (onisin: MCP scim_token_create) – wird nur im Datenordner gespeichert" };
                 ui.add(TextInput::new(&mut self.z_token).label("Token").password(true).helper_text(hilfe))
             });
             form.full(|ui| {

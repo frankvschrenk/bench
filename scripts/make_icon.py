@@ -1,11 +1,11 @@
 """App-Icon der Bench aus einem Entwurf mit hellem, deckendem Hintergrund
-erzeugen: Hintergrund freistellen (wie ephemerline/tools/make_icon.py), Motiv
+erzeugen: Hintergrund freistellen (wie oos/tools/make_icon.py), Motiv
 mit Rand auf ein transparentes Quadrat setzen und assets/256x256.png,
 assets/icon.icns und assets/icon.ico schreiben.
 
 Warum: Ein deckend weißes Quadrat zeigt das macOS-Dock als eckige weiße
 Kachel, die größer wirkt als die Nachbarn (14.11.2026, gleiches Problem wie
-bei ephemerline am 24.10.).
+bei onisin am 24.10.).
 
   python3 scripts/make_icon.py <entwurf.png> [anteil=0.80]
 
